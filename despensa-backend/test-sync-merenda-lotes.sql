@@ -2,7 +2,7 @@
 -- Banco descartável: stub-auth.sql, schema.sql, depois este teste.
 begin;
 insert into auth.users(id,email,raw_user_meta_data) values ('11111111-1111-1111-1111-111111111198','sync@example.invalid','{"name":"Sync teste"}');
-update public.profiles set role='admin',area='ambas' where id='11111111-1111-1111-1111-111111111198';
+update public.profiles set role='admin',area='ambas',approved=true where id='11111111-1111-1111-1111-111111111198';
 do $$
 declare
   actor uuid := '11111111-1111-1111-1111-111111111198';

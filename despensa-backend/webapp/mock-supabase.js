@@ -31,7 +31,7 @@
     seed = seed || {};
     var db = {
       users: clone(seed.users) || [],       // {id,email,password,user_metadata}
-      profiles: clone(seed.profiles) || [], // {id,name,role,area,created_at}
+      profiles: (clone(seed.profiles) || []).map(function(p){return Object.assign({approved:true},p)}), // {id,name,role,area,created_at}
       categories: clone(seed.categories) || [],
       units: seed.units !== undefined ? clone(seed.units) : ['kg', 'L', 'un', 'pacote', 'cx', 'garrafa'].map(function (nome) { return { id: uid(), nome: nome, created_at: nowIso() }; }),
       items: clone(seed.items) || [],
@@ -63,8 +63,9 @@
       var p = db.profiles.filter(function (p) { return p.id === session.user.id; })[0];
       return p || null;
     }
-    function isAdmin() { var p = myProfile(); return !!p && p.role === 'admin'; }
-    function myArea() { var p = myProfile(); return p ? p.area : null; }
+    function isApproved(){var p=myProfile();return !!p&&p.approved===true;}
+    function isAdmin() { var p = myProfile(); return isApproved() && p.role === 'admin'; }
+    function myArea() { var p = myProfile(); return isApproved() ? p.area : null; }
     function categoriaArea(categoryId) {
       var c = db.categories.filter(function (c) { return c.id === categoryId; })[0];
       return c ? c.area : null;
@@ -78,22 +79,22 @@
       return itemArea(mov.item_id);
     }
     function podeVerArea(area) {
-      return isAdmin() || area === 'ambas' || myArea() === 'ambas' || myArea() === area;
+      return isApproved() && (isAdmin() || area === 'ambas' || myArea() === 'ambas' || myArea() === area);
     }
     function contarAdmins() {
-      return db.profiles.filter(function (p) { return p.role === 'admin'; }).length;
+      return db.profiles.filter(function (p) { return p.approved && p.role === 'admin'; }).length;
     }
 
     // ---- provisionamento de novo usuário (equivalente ao trigger handle_new_user) ----
     function provisionarPerfil(user) {
-      var jaExisteGente = db.profiles.length > 0;
       var areaEscolhida = (user.user_metadata && user.user_metadata.area) || 'cozinha';
       if (areaEscolhida !== 'cozinha' && areaEscolhida !== 'limpeza') areaEscolhida = 'cozinha';
       var perfil = {
         id: user.id,
         name: (user.user_metadata && (user.user_metadata.name || '').trim()) || user.email.split('@')[0],
-        role: jaExisteGente ? 'padrao' : 'admin',
-        area: jaExisteGente ? areaEscolhida : 'ambas',
+        role: 'padrao',
+        area: areaEscolhida,
+        approved: false,
         created_at: nowIso(),
       };
       db.profiles.push(perfil);
@@ -136,7 +137,9 @@
     }
     function checarSelectRLS(table, rows) {
       if (!session) return [];
-      if (table === 'profiles' || table === 'categories' || table === 'units' || table === 'settings') return rows;
+      if (table === 'profiles') return rows.filter(function(p){return p.id===session.user.id||isAdmin()||(isApproved()&&p.approved===true)});
+      if (!isApproved()) return [];
+      if (table === 'categories' || table === 'units' || table === 'settings') return rows;
       if (table === 'items') return rows.filter(function (i) { return podeVerArea(categoriaArea(i.category_id)); });
       if (table === 'movements') return rows.filter(function (m) { return podeVerArea(itemArea(m.item_id)); });
       if (table === 'audit_log') return isAdmin() ? rows : [];
@@ -148,6 +151,7 @@
     function executarQuery(qb) {
       if (!session) return { data: null, error: err('JWT ausente ou inválido (não autenticado)') };
       var table = qb.table;
+      if(qb.op!=='select'&&!isApproved()) return {data:null,error:err('Cadastro pendente de aprovação')};
 
       if (qb.op === 'select') {
         var rows = checarSelectRLS(table, linhasBase(table));
@@ -254,7 +258,8 @@
           if (!podeAtualizarItem) return { data: null, error: err('new row violates row-level security policy for table items') };
           alvoItens.forEach(function (i) {
             var real = db.items.filter(function (x) { return x.id === i.id; })[0];
-            Object.assign(real, qb.payload);
+            var anterior=real.approved;Object.assign(real, qb.payload);
+            if(anterior!==real.approved)db.audit_log.push({id:uid(),tipo:'perfil',descricao:(real.approved?'Acesso aprovado: ':'Acesso revogado: ')+real.name,actor_id:session.user.id,em:nowIso()});
           });
           fireRealtime('items');
           return { data: null, error: null };
@@ -281,12 +286,14 @@
           for (var pi = 0; pi < alvoPerfis.length; pi++) {
             var alvo = alvoPerfis[pi];
             var souEu = alvo.id === session.user.id;
-            var mudaRoleOuArea = ('role' in qb.payload && qb.payload.role !== alvo.role) || ('area' in qb.payload && qb.payload.area !== alvo.area);
+            var mudaRoleOuArea = ['role','area','approved','id','created_at'].some(function(k){return k in qb.payload&&qb.payload[k]!==alvo[k]});
             if (!isAdmin() && !(souEu && !mudaRoleOuArea)) {
               return { data: null, error: err('new row violates row-level security policy for table profiles') };
             }
             // Proteção do último admin (equivalente ao trigger proteger_ultimo_admin).
-            var viraNaoAdmin = alvo.role === 'admin' && 'role' in qb.payload && qb.payload.role !== 'admin';
+            var novo=Object.assign({},alvo,qb.payload);
+            if(!novo.approved&&novo.role==='admin')return {data:null,error:err('Perfil pendente não pode ser administrador')};
+            var viraNaoAdmin = alvo.approved && alvo.role === 'admin' && (!novo.approved||novo.role!=='admin');
             if (viraNaoAdmin && contarAdmins() <= 1) {
               return { data: null, error: err('não é possível remover ou rebaixar o único administrador') };
             }
@@ -352,7 +359,7 @@
       if (!session) return { data: null, error: err('não autenticado') };
       if (args.p_tipo !== 'entrada' && args.p_tipo !== 'saida') return { data: null, error: err('tipo de movimento inválido') };
       if (!Number.isFinite(Number(args.p_qty)) || !(Number(args.p_qty) > 0)) return { data: null, error: err('quantidade precisa ser finita e maior que zero') };
-      if (!myProfile()) return { data: null, error: err('Perfil sem acesso') };
+      if (!isApproved()) return { data: null, error: err('Perfil sem acesso') };
       var item = db.items.filter(function (i) { return i.id === args.p_item_id; })[0];
       if (!item) return { data: null, error: err('item não encontrado') };
       var area = categoriaArea(item.category_id);
@@ -384,7 +391,7 @@
       var area = movimentoArea(mov);
       if (!podeVerArea(area)) return { data: null, error: err('sem permissão para esta área') };
       var item = db.items.filter(function (i) { return i.id === mov.item_id; })[0];
-      if (!myProfile()) return {data:null,error:err('Perfil sem acesso')};
+      if (!isApproved()) return {data:null,error:err('Perfil sem acesso')};
       if (!item) return {data:null,error:err('Não é possível estornar: produto removido')};
       if (mov.sincronizado_planilha_em) return {data:null,error:err('Movimentação já sincronizada com Excel; solicite conciliação administrativa')};
       if (mov.unidade!==item.unit) return {data:null,error:err('Unidade do produto mudou desde a movimentação')};
@@ -459,7 +466,7 @@
         // a resposta via seed.functionMocks = { 'ler-nf': {data:{...}} } ou
         // client.__setFunctionMock('ler-nf', function(body){ return {...}; }).
         invoke: function (name, opts) {
-          if (!session) return Promise.resolve({ data: null, error: err('não autenticado') });
+          if (!session || !isApproved()) return Promise.resolve({ data: null, error: err('Cadastro pendente ou não autenticado') });
           var handler = functionMocks[name];
           if (handler === undefined) {
             return Promise.resolve({ data: null, error: err('função "' + name + '" não tem resposta simulada configurada neste teste (seed.functionMocks)') });

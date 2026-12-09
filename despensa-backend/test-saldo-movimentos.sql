@@ -4,7 +4,8 @@ begin;
 insert into auth.users(id,email,raw_user_meta_data) values
 ('11111111-1111-1111-1111-111111111197','saldo-admin@example.invalid','{"name":"Admin saldo"}'),
 ('11111111-1111-1111-1111-111111111196','saldo-padrao@example.invalid','{"name":"Cozinha","area":"cozinha"}');
-update public.profiles set role='admin',area='ambas' where id='11111111-1111-1111-1111-111111111197';
+update public.profiles set role='admin',area='ambas',approved=true where id='11111111-1111-1111-1111-111111111197';
+update public.profiles set approved=true where id='11111111-1111-1111-1111-111111111196';
 set local role authenticated;
 set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111197';
 set local request.jwt.claim.role = 'authenticated';

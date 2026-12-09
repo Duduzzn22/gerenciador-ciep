@@ -1,9 +1,10 @@
 \set ON_ERROR_STOP on
 
--- Simula cadastro real (via gatilho handle_new_user): primeira pessoa vira
--- admin/ambas automaticamente.
+-- Simula cadastro pendente e provisionamento explícito do primeiro administrador.
 insert into auth.users (id, email, raw_user_meta_data) values
   ('11111111-1111-1111-1111-111111111111', 'admin@teste.com', '{"name":"Admin Teste","area":"cozinha"}'::jsonb);
+
+update public.profiles set approved=true,role='admin',area='ambas' where id='11111111-1111-1111-1111-111111111111';
 
 -- Segunda pessoa se cadastra como padrão, área cozinha (só depois um admin
 -- vai mudar pra "ambas" via tela de edição de pessoa, como no app real).
@@ -14,7 +15,7 @@ insert into auth.users (id, email, raw_user_meta_data) values
 set role authenticated;
 set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 set request.jwt.claim.role = 'authenticated';
-update public.profiles set area = 'ambas' where id = '22222222-2222-2222-2222-222222222222';
+update public.profiles set area = 'ambas', approved=true where id = '22222222-2222-2222-2222-222222222222';
 reset role;
 reset request.jwt.claim.sub;
 reset request.jwt.claim.role;
@@ -68,6 +69,7 @@ reset request.jwt.claim.role;
 insert into auth.users (id, email, raw_user_meta_data) values
   ('33333333-3333-3333-3333-333333333333', 'cozinha@teste.com', '{"name":"Pessoa Cozinha","area":"cozinha"}'::jsonb);
 
+update public.profiles set approved=true where id='33333333-3333-3333-3333-333333333333';
 set role authenticated;
 set request.jwt.claim.sub = '33333333-3333-3333-3333-333333333333';
 set request.jwt.claim.role = 'authenticated';

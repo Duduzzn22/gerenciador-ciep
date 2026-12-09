@@ -2,7 +2,7 @@
 -- Executar SOMENTE em banco local descartável, após stub-auth.sql, schema.sql e fix-unidades-tabela.sql.
 begin;
 insert into auth.users (id,email,raw_user_meta_data) values ('11111111-1111-1111-1111-111111111199','estoque-teste@example.invalid','{"name":"Admin teste"}');
-update public.profiles set role='admin',area='ambas' where id='11111111-1111-1111-1111-111111111199';
+update public.profiles set role='admin',area='ambas',approved=true where id='11111111-1111-1111-1111-111111111199';
 set local role authenticated;
 set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111199';
 set local request.jwt.claim.role = 'authenticated';
