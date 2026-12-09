@@ -109,7 +109,7 @@ declare
   dados jsonb;
   lote public.sync_merenda_lotes;
 begin
-  if not exists (select 1 from public.profiles where id=p_actor and role='admin') then
+  if not exists (select 1 from public.profiles where id=p_actor and role='admin' and coalesce((to_jsonb(profiles)->>'approved')::boolean,true)) then
     raise exception 'Administrador necessário';
   end if;
   if p_ano is null or p_ano not between 2020 and 2100 or p_mes is null or p_mes not between 1 and 12 or nullif(p_arquivo_id,'') is null then

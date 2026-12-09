@@ -9,26 +9,26 @@
 -- tentando se auto-rebaixar ou se auto-remover pelo próprio sistema).
 
 create or replace function public.proteger_ultimo_admin()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  total_admins int;
+returns trigger language plpgsql security definer set search_path = '' as $
+declare total_admins int;
 begin
-  if coalesce(auth.role(), '') = 'authenticated' then
-    if (tg_op = 'DELETE' and old.role = 'admin')
-       or (tg_op = 'UPDATE' and old.role = 'admin' and new.role <> 'admin') then
-      select count(*) into total_admins from public.profiles where role = 'admin';
-      if total_admins <= 1 then
-        raise exception 'não é possível remover ou rebaixar o único administrador';
-      end if;
-    end if;
-  end if;
-  if tg_op = 'DELETE' then
-    return old;
-  end if;
-  return new;
+ if auth.uid() is not null then
+   if tg_op='UPDATE' and not public.is_admin() then
+     if new.id is distinct from old.id or new.role is distinct from old.role
+       or new.area is distinct from old.area or new.approved is distinct from old.approved
+       or new.created_at is distinct from old.created_at then
+       raise exception 'Somente administrador pode alterar permissões ou aprovar usuários';
+     end if;
+   end if;
+   if old.approved and old.role='admin' then
+     if tg_op='DELETE' or (tg_op='UPDATE' and (not new.approved or new.role<>'admin')) then
+       perform pg_advisory_xact_lock(481729,4);
+       select count(*) into total_admins from public.profiles where approved and role='admin';
+       if total_admins<=1 then raise exception 'não é possível remover ou rebaixar o único administrador'; end if;
+     end if;
+   end if;
+ end if;
+ if tg_op='DELETE' then return old; end if;
+ return new;
 end;
-$$;
+$;

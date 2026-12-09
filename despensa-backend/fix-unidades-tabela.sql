@@ -24,7 +24,7 @@ alter table public.units enable row level security;
 -- já usada em categories.
 drop policy if exists "units_select_authenticated" on public.units;
 create policy "units_select_authenticated" on public.units
-  for select using (auth.role() = 'authenticated');
+  for select to authenticated using (public.is_approved());
 
 drop policy if exists "units_write_admin" on public.units;
 create policy "units_write_admin" on public.units

@@ -36,6 +36,7 @@ create table public.profiles (
   name text not null,
   role text not null default 'padrao' check (role in ('admin','padrao')),
   area text not null default 'cozinha' check (area in ('cozinha','limpeza','ambas')),
+  approved boolean not null default false,
   created_at timestamptz not null default now()
 );
 comment on table public.profiles is 'Uma linha por pessoa cadastrada; papel (admin/padrao) e área (cozinha/limpeza/ambas) decidem o que ela pode fazer.';
@@ -151,27 +152,15 @@ insert into public.settings (id) values (true);
 -- ----------------------------------------------------------------------------
 
 create or replace function public.is_admin()
-returns boolean
-language sql
-security definer
-stable
-set search_path = public
-as $$
-  select exists (
-    select 1 from public.profiles where id = auth.uid() and role = 'admin'
-  );
-$$;
+returns boolean language sql stable security definer set search_path = '' as $
+ select exists(select 1 from public.profiles where id=auth.uid() and approved and role='admin');
+$;
 comment on function public.is_admin() is 'true se quem está logado agora é administrador.';
 
 create or replace function public.my_area()
-returns text
-language sql
-security definer
-stable
-set search_path = public
-as $$
-  select area from public.profiles where id = auth.uid();
-$$;
+returns text language sql stable security definer set search_path = '' as $
+ select area from public.profiles where id=auth.uid() and approved;
+$;
 comment on function public.my_area() is 'área (cozinha/limpeza/ambas) de quem está logado agora.';
 
 
@@ -184,37 +173,19 @@ comment on function public.my_area() is 'área (cozinha/limpeza/ambas) de quem e
 --
 -- IMPORTANTE: quem decide se a pessoa vira "admin" ou "padrao" é ESTA
 -- FUNÇÃO, rodando no servidor — nunca o que o navegador da pessoa manda.
--- Regra: se ainda não existe ninguém cadastrado, a primeira pessoa vira
--- administradora automaticamente (mesmo comportamento do app anterior).
--- Todas as próximas entram como "padrão" e um admin ajusta depois.
+-- Toda conta nova fica pendente; primeiro administrador provisionado pelo responsável pelo banco.
 
 create or replace function public.handle_new_user()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  ja_existe_gente boolean;
-  area_escolhida text;
+returns trigger language plpgsql security definer set search_path = '' as $
+declare area_escolhida text;
 begin
-  select exists(select 1 from public.profiles) into ja_existe_gente;
-
-  area_escolhida := coalesce(new.raw_user_meta_data->>'area', 'cozinha');
-  if area_escolhida not in ('cozinha','limpeza') then
-    area_escolhida := 'cozinha';
-  end if;
-
-  insert into public.profiles (id, name, role, area)
-  values (
-    new.id,
-    coalesce(nullif(trim(new.raw_user_meta_data->>'name'), ''), split_part(new.email, '@', 1)),
-    case when ja_existe_gente then 'padrao' else 'admin' end,
-    case when ja_existe_gente then area_escolhida else 'ambas' end
-  );
-  return new;
+ area_escolhida:=coalesce(new.raw_user_meta_data->>'area','cozinha');
+ if area_escolhida not in ('cozinha','limpeza') then area_escolhida:='cozinha'; end if;
+ insert into public.profiles(id,name,role,area,approved)
+ values(new.id,coalesce(nullif(trim(new.raw_user_meta_data->>'name'),''),split_part(new.email,'@',1),'Novo usuário'),'padrao',area_escolhida,false);
+ return new;
 end;
-$$;
+$;
 
 create trigger on_auth_user_created
   after insert on auth.users
@@ -229,35 +200,29 @@ create trigger on_auth_user_created
 -- recusa a operação, não importa por onde ela chegue.
 
 create or replace function public.proteger_ultimo_admin()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  total_admins int;
+returns trigger language plpgsql security definer set search_path = '' as $
+declare total_admins int;
 begin
-  -- Só protege contra ações feitas por uma pessoa logada DE VERDADE
-  -- através do app (role 'authenticated' — é o que o PostgREST usa quando
-  -- alguém está autenticado com e-mail/senha). Ações feitas diretamente
-  -- por você no painel do Supabase (SQL Editor, apagar usuário em
-  -- Authentication > Users, etc.) não passam com essa role — são o
-  -- próprio dono do projeto cuidando do banco, e não devem ser bloqueadas.
-  if coalesce(auth.role(), '') = 'authenticated' then
-    if (tg_op = 'DELETE' and old.role = 'admin')
-       or (tg_op = 'UPDATE' and old.role = 'admin' and new.role <> 'admin') then
-      select count(*) into total_admins from public.profiles where role = 'admin';
-      if total_admins <= 1 then
-        raise exception 'não é possível remover ou rebaixar o único administrador';
-      end if;
-    end if;
-  end if;
-  if tg_op = 'DELETE' then
-    return old;
-  end if;
-  return new;
+ if auth.uid() is not null then
+   if tg_op='UPDATE' and not public.is_admin() then
+     if new.id is distinct from old.id or new.role is distinct from old.role
+       or new.area is distinct from old.area or new.approved is distinct from old.approved
+       or new.created_at is distinct from old.created_at then
+       raise exception 'Somente administrador pode alterar permissões ou aprovar usuários';
+     end if;
+   end if;
+   if old.approved and old.role='admin' then
+     if tg_op='DELETE' or (tg_op='UPDATE' and (not new.approved or new.role<>'admin')) then
+       perform pg_advisory_xact_lock(481729,4);
+       select count(*) into total_admins from public.profiles where approved and role='admin';
+       if total_admins<=1 then raise exception 'não é possível remover ou rebaixar o único administrador'; end if;
+     end if;
+   end if;
+ end if;
+ if tg_op='DELETE' then return old; end if;
+ return new;
 end;
-$$;
+$;
 
 create trigger proteger_ultimo_admin_trigger
   before update or delete on public.profiles
@@ -299,7 +264,7 @@ declare
 begin
   if auth.uid() is null then raise exception 'Sessão não autenticada'; end if;
   select name, role, area into v_nome, v_role, v_area_usuario
-    from public.profiles where id=auth.uid();
+    from public.profiles where id=auth.uid() and public.my_area() is not null;
   if not found then raise exception 'Perfil sem acesso'; end if;
   if p_tipo is null or p_tipo not in ('entrada','saida') then
     raise exception 'tipo de movimento inválido';
@@ -362,7 +327,7 @@ declare
 begin
   if auth.uid() is null then raise exception 'Sessão não autenticada'; end if;
   select name, role, area into v_nome, v_role, v_area_usuario
-    from public.profiles where id=auth.uid();
+    from public.profiles where id=auth.uid() and public.my_area() is not null;
   if not found then raise exception 'Perfil sem acesso'; end if;
 
   -- Trava primeiro o item, depois o movimento (ordem consistente com a
@@ -965,7 +930,7 @@ declare
   dados jsonb;
   lote public.sync_merenda_lotes;
 begin
-  if not exists (select 1 from public.profiles where id=p_actor and role='admin') then
+  if not exists (select 1 from public.profiles where id=p_actor and role='admin' and approved) then
     raise exception 'Administrador necessário';
   end if;
   if p_ano is null or p_ano not between 2020 and 2100 or p_mes is null or p_mes not between 1 and 12 or nullif(p_arquivo_id,'') is null then
@@ -1091,4 +1056,111 @@ do $$ begin
   if exists(select 1 from pg_roles where rolname='anon') then
     execute 'revoke execute on function public.registrar_movimento(uuid,text,numeric,text,text,text,text), public.estornar_movimento(uuid) from anon';
   end if;
+end $$;
+
+-- Etapa 04: preserva usuários legados; novos cadastros sempre pendentes.
+alter table public.profiles add column if not exists approved boolean not null default true;
+alter table public.profiles alter column approved set default false;
+do $$ begin
+ if not exists(select 1 from pg_constraint where conrelid='public.profiles'::regclass and conname='profiles_pending_not_admin') then
+  alter table public.profiles add constraint profiles_pending_not_admin check(approved or role='padrao');
+ end if;
+end $$;
+
+create or replace function public.is_approved()
+returns boolean language sql stable security definer set search_path = '' as $$
+ select exists(select 1 from public.profiles where id=auth.uid() and approved);
+$$;
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = '' as $$
+ select exists(select 1 from public.profiles where id=auth.uid() and approved and role='admin');
+$$;
+create or replace function public.my_area()
+returns text language sql stable security definer set search_path = '' as $$
+ select area from public.profiles where id=auth.uid() and approved;
+$$;
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare area_escolhida text;
+begin
+ area_escolhida:=coalesce(new.raw_user_meta_data->>'area','cozinha');
+ if area_escolhida not in ('cozinha','limpeza') then area_escolhida:='cozinha'; end if;
+ insert into public.profiles(id,name,role,area,approved)
+ values(new.id,coalesce(nullif(trim(new.raw_user_meta_data->>'name'),''),split_part(new.email,'@',1),'Novo usuário'),'padrao',area_escolhida,false);
+ return new;
+end;
+$$;
+create or replace function public.proteger_ultimo_admin()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare total_admins int;
+begin
+ if auth.uid() is not null then
+   if tg_op='UPDATE' and not public.is_admin() then
+     if new.id is distinct from old.id or new.role is distinct from old.role
+       or new.area is distinct from old.area or new.approved is distinct from old.approved
+       or new.created_at is distinct from old.created_at then
+       raise exception 'Somente administrador pode alterar permissões ou aprovar usuários';
+     end if;
+   end if;
+   if old.approved and old.role='admin' then
+     if tg_op='DELETE' or (tg_op='UPDATE' and (not new.approved or new.role<>'admin')) then
+       perform pg_advisory_xact_lock(481729,4);
+       select count(*) into total_admins from public.profiles where approved and role='admin';
+       if total_admins<=1 then raise exception 'não é possível remover ou rebaixar o único administrador'; end if;
+     end if;
+   end if;
+ end if;
+ if tg_op='DELETE' then return old; end if;
+ return new;
+end;
+$$;
+drop policy if exists profiles_select_authenticated on public.profiles;
+create policy profiles_select_authenticated on public.profiles for select to authenticated
+ using(id=auth.uid() or public.is_admin() or (public.is_approved() and approved));
+drop policy if exists profiles_update_admin_ou_proprio_nome on public.profiles;
+create policy profiles_update_admin_ou_proprio_nome on public.profiles for update to authenticated
+ using(public.is_admin() or (id=auth.uid() and public.is_approved()))
+ with check(public.is_admin() or (id=auth.uid() and public.is_approved()));
+-- Restrições adicionais impedem que políticas permissivas antigas liberem dados.
+drop policy if exists profiles_gate_select on public.profiles;
+create policy profiles_gate_select on public.profiles as restrictive for select to authenticated
+ using(id=auth.uid() or public.is_admin() or (public.is_approved() and approved));
+drop policy if exists profiles_gate_update on public.profiles;
+create policy profiles_gate_update on public.profiles as restrictive for update to authenticated
+ using(public.is_admin() or (id=auth.uid() and public.is_approved()))
+ with check(public.is_admin() or (id=auth.uid() and public.is_approved()));
+drop policy if exists profiles_gate_delete on public.profiles;
+create policy profiles_gate_delete on public.profiles as restrictive for delete to authenticated using(public.is_admin());
+drop policy if exists profiles_gate_insert on public.profiles;
+create policy profiles_gate_insert on public.profiles as restrictive for insert to authenticated with check(false);
+do $$
+declare t text;
+begin
+ foreach t in array array['categories','units','items','movements','audit_log','settings','fornecedor_produtos','planilha_merenda_mapa','estoque_inicial_planilha','sync_merenda_lotes'] loop
+  if to_regclass('public.'||t) is not null then
+   execute format('drop policy if exists approved_access_gate on public.%I',t);
+   execute format('create policy approved_access_gate on public.%I as restrictive for all to authenticated using(public.is_approved()) with check(public.is_approved())',t);
+  end if;
+ end loop;
+end $$;
+create or replace function public.auditar_aprovacao_perfil()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+ if old.approved is distinct from new.approved then
+  insert into public.audit_log(tipo,descricao,actor_id)
+  values('perfil',case when new.approved then 'Acesso aprovado: ' else 'Acesso revogado: ' end
+    ||new.name||' ['||new.id::text||'] — '||new.role||' / '||new.area,auth.uid());
+ end if;
+ return new;
+end;
+$$;
+drop trigger if exists auditar_aprovacao_perfil_trigger on public.profiles;
+create trigger auditar_aprovacao_perfil_trigger after update on public.profiles for each row execute function public.auditar_aprovacao_perfil();
+revoke execute on function public.is_approved(),public.is_admin(),public.my_area() from public;
+grant execute on function public.is_approved(),public.is_admin(),public.my_area() to authenticated;
+revoke execute on function public.handle_new_user(),public.proteger_ultimo_admin(),public.auditar_aprovacao_perfil() from public,authenticated;
+do $$ begin
+ if exists(select 1 from pg_roles where rolname='anon') then
+  execute 'revoke execute on function public.is_approved(),public.is_admin(),public.my_area(),public.handle_new_user(),public.proteger_ultimo_admin(),public.auditar_aprovacao_perfil() from anon';
+ end if;
 end $$;

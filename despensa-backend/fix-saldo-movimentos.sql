@@ -27,7 +27,7 @@ declare
 begin
   if auth.uid() is null then raise exception 'Sessão não autenticada'; end if;
   select name, role, area into v_nome, v_role, v_area_usuario
-    from public.profiles where id=auth.uid();
+    from public.profiles where id=auth.uid() and public.my_area() is not null;
   if not found then raise exception 'Perfil sem acesso'; end if;
   if p_tipo is null or p_tipo not in ('entrada','saida') then
     raise exception 'tipo de movimento inválido';
@@ -88,7 +88,7 @@ declare
 begin
   if auth.uid() is null then raise exception 'Sessão não autenticada'; end if;
   select name, role, area into v_nome, v_role, v_area_usuario
-    from public.profiles where id=auth.uid();
+    from public.profiles where id=auth.uid() and public.my_area() is not null;
   if not found then raise exception 'Perfil sem acesso'; end if;
 
   -- Trava primeiro o item, depois o movimento (ordem consistente com a
