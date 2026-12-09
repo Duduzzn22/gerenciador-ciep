@@ -122,9 +122,34 @@
     QueryBuilder.prototype.order = function (col, opts) { this.orderCol = col; this.orderDesc = !!(opts && opts.ascending === false); return this; };
     QueryBuilder.prototype.limit = function (n) { this.limitN = n; return this; };
     QueryBuilder.prototype.single = function () { this.singleMode = true; return this; };
+    function snapshotAuditoria(){
+      var out={};['profiles','categories','units','items','movements','settings','fornecedor_produtos','planilha_merenda_mapa','notas_fiscais_importadas'].forEach(function(t){out[t]=clone(db[t]||[]);});return out;
+    }
+    function registrarDiferencas(snapshot,ator){
+      Object.keys(snapshot).forEach(function(t){
+        var antes=Array.isArray(snapshot[t])?snapshot[t]:[snapshot[t]],depois=Array.isArray(db[t])?db[t]:[db[t]];
+        var old=new Map(antes.map(x=>[String(x.id),x])),cur=new Map(depois.map(x=>[String(x.id),x]));
+        Array.from(new Set([...old.keys(),...cur.keys()])).forEach(function(id){
+          var a=old.get(id)||null,b=cur.get(id)||null;if(JSON.stringify(a)===JSON.stringify(b))return;
+          var op=!a?'INSERT':!b?'DELETE':'UPDATE',r=b||a,tipo='config',desc=op+' — '+t+' · '+(r.name||r.nome||r.item_nome_historico||id);
+          if(t==='items'){tipo=op==='UPDATE'?'ajuste':'produto';desc=({INSERT:'Produto cadastrado: ',UPDATE:'Produto alterado: ',DELETE:'Produto removido: '})[op]+r.name;}
+          if(t==='profiles'){tipo='perfil';if(a&&b&&a.approved!==b.approved)desc=(b.approved?'Acesso aprovado: ':'Acesso revogado: ')+b.name;}
+          if(t==='categories')tipo='categoria';if(t==='units')tipo='unidade';
+          if(t==='movements')tipo=a&&b&&a.arquivado_em!==b.arquivado_em?'arquivamento':'ajuste';
+          if(t==='notas_fiscais_importadas')tipo='produto';
+          db.audit_log.push({id:uid(),tipo:tipo,descricao:desc,origem:'gatilho_servidor',tabela:t,operacao:op,registro_id:id,antes:a,depois:clone(b),actor_uuid:ator&&ator.id,actor_nome:ator&&ator.name,actor_contexto:ator?'usuario':'sistema_banco',actor_id:ator&&db.profiles.some(p=>p.id===ator.id)?ator.id:null,em:nowIso()});
+        });
+      });
+    }
+    function rpcConsultarAuditoria(args){
+      if(!isAdmin())return {data:[],error:null};
+      var rows=db.audit_log.filter(a=>!args.p_antes_em&&!args.p_antes_id||a.em<args.p_antes_em||(a.em===args.p_antes_em&&a.id<args.p_antes_id));
+      rows.sort((a,b)=>a.em===b.em?(a.id<b.id?1:a.id>b.id?-1:0):(a.em<b.em?1:-1));
+      return {data:clone(rows.slice(0,Math.min(100,Math.max(1,Number(args.p_limite)||100)))),error:null};
+    }
     QueryBuilder.prototype.then = function (resolve) {
       var out;
-      try { out = executarQuery(this); }
+      try { var antes=this.op==='select'?null:snapshotAuditoria(),ator=myProfile()?clone(myProfile()):null;out = executarQuery(this);if(antes&&!out.error)registrarDiferencas(antes,ator); }
       catch (e) { out = { data: null, error: err(e.message) }; }
       resolve(out);
     };
@@ -152,6 +177,7 @@
     function executarQuery(qb) {
       if (!session) return { data: null, error: err('JWT ausente ou inválido (não autenticado)') };
       var table = qb.table;
+      if(table==='audit_log'&&qb.op!=='select')return {data:null,error:err('permission denied for table audit_log')};
       if(qb.op!=='select'&&!isApproved()) return {data:null,error:err('Cadastro pendente de aprovação')};
 
       if (qb.op === 'select') {
@@ -197,14 +223,6 @@
           db.units.push(novaUn);
           fireRealtime('units');
           return { data: clone(novaUn), error: null };
-        }
-        if (table === 'audit_log') {
-          if (qb.payload.actor_id !== session.user.id) return { data: null, error: err('new row violates row-level security policy for table audit_log') };
-          var validTipos = ['perfil', 'categoria', 'unidade', 'config', 'arquivamento', 'produto', 'ajuste'];
-          if (validTipos.indexOf(qb.payload.tipo) === -1) return { data: null, error: err('new row violates check constraint "audit_log_tipo_check"') };
-          var novoLog = Object.assign({ id: uid(), em: nowIso() }, qb.payload);
-          db.audit_log.push(novoLog);
-          return { data: clone(novoLog), error: null };
         }
         if (table === 'fornecedor_produtos') {
           if (!isAdmin()) return { data: null, error: err('new row violates row-level security policy for table fornecedor_produtos') };
@@ -259,8 +277,7 @@
           if (!podeAtualizarItem) return { data: null, error: err('new row violates row-level security policy for table items') };
           alvoItens.forEach(function (i) {
             var real = db.items.filter(function (x) { return x.id === i.id; })[0];
-            var anterior=real.approved;Object.assign(real, qb.payload);
-            if(anterior!==real.approved)db.audit_log.push({id:uid(),tipo:'perfil',descricao:(real.approved?'Acesso aprovado: ':'Acesso revogado: ')+real.name,actor_id:session.user.id,em:nowIso()});
+            Object.assign(real, qb.payload);
           });
           fireRealtime('items');
           return { data: null, error: null };
@@ -500,8 +517,9 @@
       from: function (table) { return new QueryBuilder(table); },
       rpc: function (name, args) {
         args = args || {};
-        var res;
-        if (name === 'importar_nota_fiscal') res = rpcImportarNota(args);
+        var res,antes=snapshotAuditoria(),ator=myProfile()?clone(myProfile()):null;
+        if(name==='consultar_auditoria')res=rpcConsultarAuditoria(args);
+        else if (name === 'importar_nota_fiscal') res = rpcImportarNota(args);
         else if (name === 'registrar_movimento') res = rpcRegistrarMovimento(args);
         else if (name === 'estornar_movimento') res = rpcEstornarMovimento(args);
         else if (name === 'consultar_movimentos') res = rpcConsultarMovimentos(args);
@@ -509,6 +527,7 @@
         else if (name === 'arquivar_movimentos_antigos') res = rpcArquivarMovimentosAntigos();
         else if (name === 'marcar_movimentos_sincronizados') res = rpcMarcarMovimentosSincronizados(args);
         else res = { data: null, error: err('função rpc desconhecida: ' + name) };
+        if(!res.error&&!['consultar_auditoria','consultar_movimentos','resumo_arquivamento'].includes(name))registrarDiferencas(antes,ator);
         return { then: function (resolve) { resolve(res); } };
       },
       channel: function (name) {
@@ -560,7 +579,7 @@
           }
           var novoUser = { id: uid(), email: opts.email, password: opts.password, user_metadata: (opts.options && opts.options.data) || {} };
           db.users.push(novoUser);
-          provisionarPerfil(novoUser);
+          var antes=snapshotAuditoria();provisionarPerfil(novoUser);registrarDiferencas(antes,null);
           session = { access_token: 'mock-token-' + novoUser.id, user: { id: novoUser.id, email: novoUser.email, user_metadata: novoUser.user_metadata } };
           fireAuthChange('SIGNED_IN');
           return Promise.resolve({ data: { session: clone(session), user: clone(session.user) }, error: null });

@@ -63,6 +63,12 @@ const { launchOptions, abrirApp, seedPadrao } = require('./helpers');
   }, seed.ids);
   check('Inserir auditoria se passando por outra pessoa é REJEITADO', !!r5.error);
 
+  const proprio=await page.evaluate(async()=>{
+    const c=window.__DESPENSA_TEST_CLIENT__,s=await c.auth.getSession();
+    const r=await c.from('audit_log').insert({tipo:'ajuste',descricao:'forjado mesmo autor',actor_id:s.data.session.user.id});
+    return !!r.error;
+  });
+  check('Usuário padrão também não pode forjar registro com próprio UUID',proprio);
   // 6) Mesma usuária consegue registrar um movimento normal NA SUA área (controle: garantir que o mock não está bloqueando tudo).
   const r6 = await page.evaluate(async (ids) => {
     const res = await window.__DESPENSA_TEST_CLIENT__.rpc('registrar_movimento', {

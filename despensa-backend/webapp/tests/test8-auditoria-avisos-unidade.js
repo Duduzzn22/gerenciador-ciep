@@ -34,7 +34,7 @@ const { launchOptions, abrirApp, seedPadrao } = require('./helpers');
   await page.locator('[data-action="set-cadastro-sub"][data-sub="auditoria"]').click();
   await page.waitForTimeout(200);
   let logTexts = await page.locator('.profile-list').first().textContent();
-  check('Cadastrar produto gera registro de auditoria', logTexts.indexOf('cadastrou o produto "Feijão"') !== -1);
+  check('Cadastrar produto gera registro de auditoria', logTexts.indexOf('Produto cadastrado: Feijão') !== -1);
 
   // --- Ajustar quantidade/mínimo: deve gerar entrada de auditoria ---
   await page.locator('[data-action="set-cadastro-sub"][data-sub="produtos"]').click();
@@ -49,8 +49,17 @@ const { launchOptions, abrirApp, seedPadrao } = require('./helpers');
   await page.locator('[data-action="set-cadastro-sub"][data-sub="auditoria"]').click();
   await page.waitForTimeout(200);
   logTexts = await page.locator('.profile-list').first().textContent();
-  check('Ajuste manual de quantidade gera registro de auditoria', logTexts.indexOf('corrigiu "Feijão"') !== -1 && logTexts.indexOf('quantidade de 8') !== -1);
+  check('Ajuste manual de quantidade gera registro de auditoria', logTexts.indexOf('Produto alterado: Feijão') !== -1 && logTexts.indexOf('qty: 8 → 20') !== -1);
 
+  const protegido=await page.evaluate(async()=>{
+    const c=window.__DESPENSA_TEST_CLIENT__,a=c._db.audit_log.find(a=>a.tabela==='items'&&a.operacao==='UPDATE'&&a.depois?.name==='Feijão');
+    const sess=await c.auth.getSession(),n=c._db.audit_log.length;
+    const ins=await c.from('audit_log').insert({tipo:'ajuste',descricao:'falso',actor_id:sess.data.session.user.id});
+    const upd=await c.from('audit_log').update({descricao:'falso'}).eq('id',a.id);
+    const del=await c.from('audit_log').delete().eq('id',a.id);
+    return a.antes.qty===8&&a.depois.qty===20&&a.actor_uuid===sess.data.session.user.id&&!!ins.error&&!!upd.error&&!!del.error&&c._db.audit_log.length===n;
+  });
+  check('Admin não forja, edita ou remove auditoria; snapshots corretos',protegido);
   // --- Painel Resumo mostra a atividade (confirma task #27 também está ok) ---
   await page.locator('[data-action="set-cadastro-sub"][data-sub="resumo"]').click();
   await page.waitForTimeout(200);

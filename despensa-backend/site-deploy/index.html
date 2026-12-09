@@ -1027,6 +1027,7 @@ function switchTab(tab){
   ui.tab = tab;
   paint();
   if(tab==='historico'||tab==='relatorios')atualizarHistorico();
+  if(tab==='cadastro'&&ui.cadastroSub==='auditoria')carregarAuditoria(false).then(paint);
 }
 function findItem(id){ return state.items.filter(function(i){return i.id===id;})[0]; }
 

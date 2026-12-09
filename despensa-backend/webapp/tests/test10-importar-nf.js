@@ -130,7 +130,7 @@ const PNG_1X1 = Buffer.from(
     const movsSaco = db.movements.filter((m) => sacoLixo && m.item_id === sacoLixo.id);
     check('Banco: movimentação de entrada do item novo foi registrada', movsSaco.length === 1 && movsSaco[0].type === 'entrada' && Number(movsSaco[0].qty) === 400);
 
-    const auditoriaProduto = db.audit_log.filter((a) => a.tipo === 'produto' && /Saco de Lixo 100L/.test(a.descricao));
+    const auditoriaProduto = db.audit_log.filter((a) => a.origem==='gatilho_servidor' && a.tabela==='items' && a.operacao==='INSERT' && a.depois?.name==='Saco de Lixo 100L');
     check('Banco: auditoria do cadastro do item novo foi registrada', auditoriaProduto.length === 1);
 
     const mapaSaco = db.fornecedor_produtos.find((m) => m.cod_prod_nf === 'COD-SACO');
