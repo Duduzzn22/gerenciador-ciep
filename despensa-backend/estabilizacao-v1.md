@@ -58,10 +58,10 @@ Arquivamento lógico: a RPC marca arquivado_em e arquivado_por sem apagar regist
 | 07 | Auditoria no servidor | Implementada; homologação pendente |
 | 08 | Modularização HTML/CSS/JS | Implementada; homologação pendente |
 | 09 | Unificação da publicação | Implementada; homologação pendente |
-| 10 | GitHub Actions e testes automatizados | 3/4 jobs aprovados; PostgreSQL falhou; correção a validar |
+| 10 | GitHub Actions e testes automatizados | 3/4 jobs aprovados; 7/8 SQL; correção NF a validar |
 | 11 | PWA instalável para Windows | Implementada; homologação Windows pendente |
-| 12 | UI/UX desktop para cozinha e direção | Próxima; não publicar com CI falhando |
-| 13 | Contingência offline com sincronização segura | Pendente |
+| 12 | UI/UX desktop para cozinha e direção | Implementada; validação visual e homologação pendentes |
+| 13 | Contingência offline com sincronização segura | Próxima |
 | 14 | Homologação final e instalação na escola | Pendente |
 
 Decisão aprovada: manter aplicação web, Supabase, Netlify e GitHub; distribuir como PWA instalada no Windows após as implementações, com instalação via navegador compatível e instruções/atalho de distribuição. Preparar na etapa 11 um pacote de distribuição/instalação PWA para Windows, a ser entregue após a homologação na etapa 14. Definir e testar o formato de instalação (instalador/atalho gerenciado com navegador compatível), sem criar backend nativo separado. Priorizar segurança de cache, atualizações versionadas e rollback; gravações somente online até validar fila offline idempotente. Não distribuir em produção antes da homologação final. A integração com BN 360 permanece evolução futura.
@@ -92,4 +92,8 @@ Primeira CI: 3/4 jobs aprovados; PostgreSQL falhou antes dos testes por delimita
 
 Manifesto com orientação livre, identidade estável, ícones e modo standalone. Barra de instalação quando o navegador disponibiliza o prompt, estado de rede e verificação de atualização. Worker online-only, sem CacheStorage nem fila, fallback genérico de conexão, sem interceptar APIs nem mutações, sem ativação/reload forçado durante operação. Cabeçalhos de revalidação no Netlify. Distribuição assistida Windows (CMD + PowerShell + guia), gerador ZIP e hash, URL oficial a fornecer na homologação; confirmação nativa do Edge, sem privilégios, sem MSI/EXE e sem contornar políticas. Pacote fora do site público. Teste sintético do worker integrado à CI. Não houve instalação real, deploy ou migração do banco. Fechar/reabrir após terminar operações; sem garantia offline até etapa 13. Etapa 14 entrega o ZIP homologado.
 
-Próxima etapa 12: interface desktop, preservando bloqueio de distribuição até aprovação da CI e homologação.
+## Etapa 12 — interface de operação da cozinha
+
+Menu lateral em telas a partir de 860px, navegação inferior no celular; uma única árvore de navegação, mantendo seletores e permissões. Estoque inicial com atalhos Receber/Usar, três indicadores clicáveis por área (todos, baixo, em falta), pesquisa nominal, limpeza de filtros, cartões com quantidades grandes e botões rotulados. Formulários em três passos, prévia de saldo em tempo real (estimativa, não garantia), saldo e unidade visíveis, histórico recente ao lado em telas largas. Mantidas RPCs, RLS e ações administrativas. Teste Playwright específico com 1280x720 e 390x844; screenshots opcionais apenas de fixtures. Corrigida ambiguidade fornecedor na RPC fiscal, encontrada na CI 48331405044 (7/8 SQL, 3/4 jobs). Não publicar antes de todos os checks e homologação com funcionárias. Sem alteração de produção.
+
+Próxima etapa 13: contingência offline segura.

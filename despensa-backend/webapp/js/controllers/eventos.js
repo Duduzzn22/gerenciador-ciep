@@ -20,13 +20,15 @@ async function onClick(e){
   if(action==='tentar-novamente-inicial'){ window.location.reload(); return; }
   if(action==='abrir-conta'){ ui.modal = {type:'conta'}; paint(); return; }
 
-  if(action==='set-tab'){ ui.formItemId=''; ui.formQty=1; ui.formUnidade=''; ui.formFornecedor=''; ui.formMotivo=REASONS_SAIDA[0]; ui.formNota=''; switchTab(el.getAttribute('data-tab')); return; }
+  if(action==='set-tab'||action==='cozinha-atalho'){ ui.formItemId=''; ui.formQty=1; ui.formUnidade=''; ui.formFornecedor=''; ui.formMotivo=REASONS_SAIDA[0]; ui.formNota=''; switchTab(el.getAttribute('data-tab')); return; }
   if(action==='ir-entrada'){ var itX = findItem(el.getAttribute('data-id')); ui.formItemId = el.getAttribute('data-id'); ui.formQty=1; ui.formUnidade = itX?itX.unit:''; ui.formFornecedor=''; ui.formMotivo=REASONS_SAIDA[0]; ui.formNota=''; switchTab('entrada'); return; }
   if(action==='ir-saida'){ var itY = findItem(el.getAttribute('data-id')); ui.formItemId = el.getAttribute('data-id'); ui.formQty=1; ui.formUnidade = itY?itY.unit:''; ui.formFornecedor=''; ui.formMotivo=REASONS_SAIDA[0]; ui.formNota=''; switchTab('saida'); return; }
   if(action==='set-cat'){ ui.categoryFilter = el.getAttribute('data-cat'); paint(); return; }
   if(action==='set-grupo'){ ui.grupoFilter = el.getAttribute('data-grupo') || 'todos'; if(ui.categoryFilter!=='todas' && !categoriaVisivel(state, ui.categoryFilter, ui)) ui.categoryFilter = 'todas'; paint(); return; }
-  if(action==='toggle-low'){ ui.showLowOnly = !ui.showLowOnly; paint(); return; }
-  if(action==='ver-baixo-estoque'){ ui.showLowOnly = true; ui.categoryFilter = 'todas'; ui.grupoFilter='todos'; switchTab('estoque'); return; }
+  if(action==='stock-status'){var filtro=el.getAttribute('data-status');ui.stockStatus=['todos','baixo','critico'].includes(filtro)?filtro:'todos';ui.showLowOnly=false;ui.categoryFilter='todas';ui.search='';paint();return;}
+  if(action==='limpar-filtros'){ui.stockStatus='todos';ui.showLowOnly=false;ui.categoryFilter='todas';ui.search='';paint();return;}
+  if(action==='toggle-low'){ ui.stockStatus='todos';ui.showLowOnly = !ui.showLowOnly; paint(); return; }
+  if(action==='ver-baixo-estoque'){ ui.stockStatus='todos';ui.search='';ui.showLowOnly = true; ui.categoryFilter = 'todas'; ui.grupoFilter='todos'; switchTab('estoque'); return; }
   if(action==='close-modal'){ ui.modal = null; paint(); return; }
   if(action==='set-cadastro-sub'){ ui.cadastroSub = el.getAttribute('data-sub') || 'produtos'; if(ui.cadastroSub==='auditoria')await carregarAuditoria(false);paint(); return; }
   if(action==='mais-auditoria'){await carregarAuditoria(true);paint();return;}
@@ -292,7 +294,7 @@ function onInput(e){
   if(field==='rel-mes'){ ui.relMes = parseInt(el.value, 10) || (new Date().getMonth()+1); paint(); return; }
   if(field==='rel-ano'){ ui.relAno = parseInt(el.value, 10) || new Date().getFullYear(); paint(); return; }
   if(field==='form-item'){ ui.formItemId = el.value; ui.formQty=1; ui.formFornecedor=''; ui.formMotivo=REASONS_SAIDA[0]; ui.formNota=''; var picked = findItem(el.value); ui.formUnidade = picked ? picked.unit : ''; paint(); return; }
-  if(field==='form-qty'){ ui.formQty = el.value; return; }
+  if(field==='form-qty'){ ui.formQty = el.value; atualizarPreviaMovimento();return; }
   if(field==='form-fornecedor'){ ui.formFornecedor = el.value; return; }
   if(field==='form-motivo'){ ui.formMotivo = el.value; return; }
   if(field==='form-nota'){ ui.formNota = el.value; return; }

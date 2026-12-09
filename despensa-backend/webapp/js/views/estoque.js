@@ -40,6 +40,8 @@ function itemsFiltered(state, ui){
   return state.items.filter(function(it){
     if(!categoriaVisivel(state, it.cat, ui)) return false;
     if(ui.categoryFilter && ui.categoryFilter!=='todas' && it.cat!==ui.categoryFilter) return false;
+    if(ui.stockStatus==='critico' && statusOf(it)!=='critico') return false;
+    if(ui.stockStatus==='baixo' && statusOf(it)!=='baixo') return false;
     if(ui.showLowOnly && statusOf(it)==='ok') return false;
     if(q && normalizar(it.name).indexOf(q)===-1) return false;
     return true;
@@ -56,11 +58,11 @@ function renderItemCard(it, ui){
     '</div>' +
     '<div class="item-top" style="align-items:center">' +
       '<span class="status-tag ' + st + '">' + statusLabel(st) + '</span>' +
-      '<button class="qtybtn" type="button" style="flex:none;width:34px;padding:6px 0" data-action="ajustar-item" data-id="' + it.id + '"' + (podeAjustar?'':' disabled') + '>' + ICONS.gear + '</button>' +
+      '<button class="qtybtn" type="button" aria-label="Ajustar produto" title="Ajustar produto" style="flex:none;width:44px;padding:8px 0" data-action="ajustar-item" data-id="' + it.id + '"' + (podeAjustar?'':' disabled') + '>' + ICONS.gear + '</button>' +
     '</div>' +
     '<div class="item-actions">' +
-      '<button class="qtybtn entrada" type="button" data-action="ir-entrada" data-id="' + it.id + '">+ Entrada</button>' +
-      '<button class="qtybtn saida" type="button" data-action="ir-saida" data-id="' + it.id + '">&minus; Saída</button>' +
+      '<button class="qtybtn entrada" type="button" data-action="ir-entrada" data-id="' + it.id + '" aria-label="Receber produto">+ Receber (entrada)</button>' +
+      '<button class="qtybtn saida" type="button" data-action="ir-saida" data-id="' + it.id + '" aria-label="Usar produto">&minus; Usar (saída)</button>' +
     '</div>' +
   '</div>';
 }
@@ -85,6 +87,20 @@ function renderCatChips(state, ui){
   });
   return chips.join('');
 }
+function renderPainelEstoque(state,ui){
+  var itens=state.items.filter(function(it){return categoriaVisivel(state,it.cat,ui)});
+  var criticos=itens.filter(function(it){return statusOf(it)==='critico'}).length;
+  var baixos=itens.filter(function(it){return statusOf(it)==='baixo'}).length;
+  var selected=ui.stockStatus||(ui.showLowOnly?'alertas':'todos');
+  function metric(key,n,label,desc){
+    return '<button type="button" class="stock-metric '+key+'" data-action="stock-status" data-status="'+key+'" aria-pressed="'+(selected===key?'true':'false')+'"><span>'+label+'</span><strong>'+n+'</strong><small>'+desc+'</small></button>';
+  }
+  return '<section class="kitchen-welcome" aria-label="Acesso rápido">'+
+    '<div><p class="eyebrow">ROTINA DE ESTOQUE · '+escHtml(areaAtual(state,ui)==='todos'?'Todas as áreas':areaLabel(areaAtual(state,ui)))+'</p><h1>O que vamos fazer hoje?</h1><p>Receba produtos, registre o que foi usado ou consulte o saldo.</p></div>'+
+    '<div class="quick-actions"><button type="button" class="quick-action receive" data-action="cozinha-atalho" data-tab="entrada">'+ICONS.down+'<span><b>Receber produtos</b><small>Registrar entrada na despensa</small></span></button>'+
+    '<button type="button" class="quick-action use" data-action="cozinha-atalho" data-tab="saida">'+ICONS.up+'<span><b>Usar produtos</b><small>Registrar saída para uso</small></span></button></div></section>'+
+    '<section class="stock-metrics" aria-label="Situação do estoque">'+metric('todos',itens.length,'Produtos','Ver todos')+metric('baixo',baixos,'Estoque baixo','Precisam de reposição')+metric('critico',criticos,'Em falta','Sem saldo')+'</section>';
+}
 function renderEstoque(state, ui){
   var list = itemsFiltered(state, ui);
   var lowCount = state.items.filter(function(it){ return statusOf(it)!=='ok'; }).length;
@@ -96,11 +112,12 @@ function renderEstoque(state, ui){
     return '<div class="cat-group"><div class="cat-header">' + escHtml(cat) + ' <span class="cat-count">(' + byCat[cat].length + ')</span></div><div class="item-list">' + cards + '</div></div>';
   }).join('');
   return '' +
-  '<div class="section-title">Estoque atual</div>' +
-  '<div class="search-row"><input class="search-input" type="text" placeholder="Buscar item..." value="' + escHtml(ui.search||'') + '" data-field="search"></div>' +
+  renderPainelEstoque(state,ui)+
+  '<div class="stock-list-heading"><h2>Estoque atual</h2><span>'+list.length+' produto(s) exibido(s)</span></div>' +
+  '<div class="search-row"><input class="search-input" type="text" aria-label="Buscar produto pelo nome" placeholder="Buscar produto, ex.: arroz, feijão..." value="' + escHtml(ui.search||'') + '" data-field="search"><button class="btn btn-ghost clear-filters" type="button" data-action="limpar-filtros">Limpar filtros</button></div>' +
   (isAdmin() || (auth.profile && auth.profile.area==='ambas') ? renderGrupoChips(state, ui) : renderAreaAtualLabel()) +
   '<div class="chip-row"><button class="chip low" type="button" data-action="toggle-low" aria-pressed="' + (ui.showLowOnly?'true':'false') + '">Baixo estoque (' + lowCount + ')</button>' + renderCatChips(state, ui) + '</div>' +
-  (groupsHtml || '<div class="empty-note">Nenhum item encontrado com esse filtro.</div>') +
+  (groupsHtml || '<div class="empty-note">Nenhum produto encontrado. Confira a pesquisa ou limpe os filtros.</div>') +
   (lowCount ? '<button class="btn btn-ghost" type="button" data-action="compartilhar-compras">Compartilhar lista de compras</button>' : '') +
   '<button class="btn btn-ghost" type="button" data-action="gerar-contagem">Gerar lista de contagem</button>' +
   '<button class="btn btn-ghost" type="button" data-action="exportar-planilha">&#8681; Exportar planilha (Excel)</button>';

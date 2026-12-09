@@ -7,7 +7,7 @@ function renderRoot(state, ui){
   else if(tab==='cadastro') panel = renderCadastro(state, ui);
   else if(tab==='relatorios') panel = renderRelatorios(state, ui);
   else panel = renderHistorico(state, ui);
-  return renderTopBar(state, ui) + renderAlertaEstoque(state, ui) + renderAlertaArquivo(state, ui) + renderPendingBanner(ui) +
-    '<div class="content">' + panel + '</div>' + renderTabBar(state, ui) + renderModal(state, ui);
+  return '<div class="app-shell">'+renderTabBar(state,ui)+'<div class="workspace">'+renderTopBar(state, ui) + renderAlertaEstoque(state, ui) + renderAlertaArquivo(state, ui) + renderPendingBanner(ui) +
+    '<main class="content" id="main-content">' + panel + '</main></div></div>' + renderModal(state, ui);
 }
 

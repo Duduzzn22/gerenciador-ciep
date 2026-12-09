@@ -64,7 +64,7 @@ begin
  insert into public.notas_fiscais_importadas(chave,fornecedor_cnpj,fornecedor_nome,modelo,serie,numero,data_emissao,actor_id)
  values(chave_nf,cnpj,fornecedor,modelo_nf,serie_nf,numero_nf,emissao,auth.uid()) returning id into nota_id;
  -- Bloqueio conservador para notas antigas que ainda têm descrição no histórico.
- if exists(select 1 from public.movements m where lower(btrim(m.fornecedor))=lower(fornecedor)
+ if exists(select 1 from public.movements m where lower(btrim(m.fornecedor))=lower(btrim(p_nota->>'fornecedor_nome'))
   and m.nota ~ '^Importação de NF nº [0-9]+$'
   and ltrim(regexp_replace(m.nota,'^Importação de NF nº ',''),'0')=ltrim(numero_nf,'0')) then
   raise exception 'Possível importação anterior sem chave fiscal; confira o histórico antes de prosseguir';
