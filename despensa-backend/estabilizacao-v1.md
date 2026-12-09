@@ -56,8 +56,8 @@ Arquivamento lógico: a RPC marca arquivado_em e arquivado_por sem apagar regist
 | 01–05 | Estoque mensal, Excel, saldo/estorno, aprovação, NF | Implementadas; homologação pendente |
 | 06 | Arquivamento seguro | Implementada; homologação pendente |
 | 07 | Auditoria no servidor | Implementada; homologação pendente |
-| 08 | Modularização HTML/CSS/JS | Próxima |
-| 09 | Unificação da publicação | Pendente |
+| 08 | Modularização HTML/CSS/JS | Implementada; homologação pendente |
+| 09 | Unificação da publicação | Próxima |
 | 10 | GitHub Actions e testes automatizados | Pendente |
 | 11 | PWA instalável para Windows | Pendente |
 | 12 | UI/UX desktop para cozinha e direção | Pendente |
@@ -72,4 +72,10 @@ Gatilhos AFTER INSERT/UPDATE/DELETE nas tabelas de negócio registram estado ant
 
 **Implantação:** executar após etapas 01–06, com backup e `fix-auditoria-servidor.sql`; em instalação nova, executar fix-unidades-tabela.sql após schema.sql para instalar o trigger de unidades. Republicar index.html de ambas as pastas. Testar `test-auditoria-servidor.sql` e Playwright em homologação. A proteção não é contra o proprietário do banco ou manutenção privilegiada; requer backups e controle de acesso ao Supabase. Não registra tentativas rejeitadas (somente transações confirmadas), não é trilha de login, e aumenta uso de armazenamento. Ajustes manuais continuam permitidos conforme RLS existente, agora com valores reais registrados. Não há migração destrutiva de dados.
 
-Próxima etapa: modularização HTML/CSS/JS.
+## Etapa 08 — modularização do frontend principal
+
+Separado o index.html monolítico em HTML de entrada, CSS externo e 22 scripts organizados por responsabilidade (core, services, views, controllers e bootstrap). O código JS foi extraído na ordem original, com conferência de reconstrução byte a byte; CSS preservado. Não alteramos regras de negócio, banco, UI, CDN ou rotas. Mantidos scripts clássicos com escopo compartilhado para compatibilidade com file://, os mocks e os testes existentes; ainda não são módulos ES encapsulados. A futura migração a módulos ES pode ser incremental, após homologação. As páginas auxiliares continuam independentes. As duas árvores de execução estão espelhadas até etapa 09. Adicionado teste Node sem dependências para sintaxe, inicialização controlada e paridade de publicação, além de manter testes Playwright existentes.
+
+**Implantação:** publicar apenas após homologação; manter CSS e todos os JS na mesma versão do HTML. Não copiar só index.html. Testar login/recuperação, papéis e áreas, movimentações, relatórios, auditoria, NF e sincronização. Não foi necessário aplicar SQL nesta etapa.
+
+Próxima etapa 09: unificação dos arquivos de publicação.

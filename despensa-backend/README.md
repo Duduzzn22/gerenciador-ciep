@@ -26,6 +26,22 @@ continuidade do projeto, mantido atualizado a cada rodada de mudanças.
 - **`fix-*.sql`** — scripts incrementais de migração, todos seguros de
   rodar mais de uma vez (idempotentes), incluindo `fix-estoque-inicial-planilha.sql`.
 
+## Organização do frontend
+
+O ponto de entrada `webapp/index.html` carrega `css/app.css` e arquivos em `js/` na ordem declarada no HTML. Não há bundler nem etapa de compilação. Os scripts clássicos compartilham o escopo global nesta migração, para manter os testes existentes, a execução por file:// e as integrações sem mudança de comportamento. Não adicionar `async` ou reordenar scripts sem revisar dependências. A inicialização fica em `js/app.js`, por último.
+
+| Pasta | Responsabilidade |
+|---|---|
+| `js/core/` | Cliente Supabase, formatação, estado, permissões visuais, interface e erros |
+| `js/services/` | Dados, realtime, operações de negócio e exportação |
+| `js/views/` | Renderização de estoque, movimentações, relatórios, administração, modais e autenticação |
+| `js/controllers/` | Eventos e ciclo de autenticação |
+| `css/app.css` | Estilos existentes |
+
+`site-deploy/` recebe os mesmos arquivos de execução, inclusive as novas subpastas. A unificação da geração da pasta será feita na etapa 09. As três telas auxiliares ainda são independentes. Não publicar a branch de estabilização até homologar.
+
+Teste rápido (Node, sem rede e sem dependências): `node webapp/tests/test0-modulos.js`, executado a partir de despensa-backend. Depois rodar a suíte Playwright completa. Veja `estabilizacao-v1.md` para migrações e o plano de 14 etapas.
+
 ## Segredos e configuração
 
 Nenhuma chave de API, senha ou credencial fica gravada neste repositório.
