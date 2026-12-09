@@ -1,6 +1,13 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('url');
+
+// Os testes jamais devem chamar Supabase, Gemini, Drive ou CDN reais.
+async function isolarRede(page) {
+  await page.route(/^https?:\/\//i, route => route.fulfill({status:204,body:''}));
+  await page.routeWebSocket(/.*/, ws => ws.close());
+}
 
 function launchOptions() {
   const paths = [
@@ -25,6 +32,7 @@ const MOCK_PATH = path.join(__dirname, '..', 'mock-supabase.js');
 async function abrirApp(browser, seed, opts) {
   opts = opts || {};
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await isolarRede(page);
   const errors = [];
   page.on('pageerror', (e) => { errors.push(e.message); console.log('PAGEERROR:', e.message); });
   page.on('console', (msg) => { if (msg.type() === 'error') { errors.push(msg.text()); console.log('CONSOLE ERROR:', msg.text()); } });
@@ -35,7 +43,7 @@ async function abrirApp(browser, seed, opts) {
     if (args.skipAutomount) window.__DESPENSA_SKIP_AUTOMOUNT__ = true;
   }, { seed: seed || {}, skipAutomount: !!opts.skipAutomount });
 
-  await page.goto('file://' + APP_PATH);
+  await page.goto(pathToFileURL(APP_PATH).href);
   page.__errors = errors;
   return page;
 }
@@ -48,6 +56,7 @@ async function abrirApp(browser, seed, opts) {
 // salva no navegador de quem logou no app principal).
 async function abrirConferenciaNF(browser, seed) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await isolarRede(page);
   const errors = [];
   page.on('pageerror', (e) => { errors.push(e.message); console.log('PAGEERROR:', e.message); });
   page.on('console', (msg) => { if (msg.type() === 'error') { errors.push(msg.text()); console.log('CONSOLE ERROR:', msg.text()); } });
@@ -58,7 +67,7 @@ async function abrirConferenciaNF(browser, seed) {
     window.__DESPENSA_SKIP_AUTOMOUNT__ = true;
   }, seed || {});
 
-  await page.goto('file://' + CONFERENCIA_PATH);
+  await page.goto(pathToFileURL(CONFERENCIA_PATH).href);
   page.__errors = errors;
   return page;
 }
@@ -66,6 +75,7 @@ async function abrirConferenciaNF(browser, seed) {
 // Mesma ideia de abrirConferenciaNF, mas para sync-planilha.html.
 async function abrirSyncPlanilha(browser, seed) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await isolarRede(page);
   const errors = [];
   page.on('pageerror', (e) => { errors.push(e.message); console.log('PAGEERROR:', e.message); });
   page.on('console', (msg) => { if (msg.type() === 'error') { errors.push(msg.text()); console.log('CONSOLE ERROR:', msg.text()); } });
@@ -76,7 +86,7 @@ async function abrirSyncPlanilha(browser, seed) {
     window.__DESPENSA_SKIP_AUTOMOUNT__ = true;
   }, seed || {});
 
-  await page.goto('file://' + SYNC_PLANILHA_PATH);
+  await page.goto(pathToFileURL(SYNC_PLANILHA_PATH).href);
   page.__errors = errors;
   return page;
 }

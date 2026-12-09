@@ -7,10 +7,9 @@
 -- O que este script cria:
 --   1) Tabelas: profiles, categories, items, movements, audit_log, settings
 --   2) Funções auxiliares (is_admin, my_area) usadas pelas regras de acesso
---   3) Um gatilho que cria o "perfil" automaticamente quando alguém se
---      cadastra — a PRIMEIRA pessoa a se cadastrar vira administrador
---      automaticamente, do jeito que já funcionava antes; as próximas
---      entram como "padrão" (o admin ajusta depois pela aba Cadastro).
+--   3) Um gatilho cria o perfil pendente e padrão para todo cadastro.
+--      O primeiro administrador deve ser provisionado pelo responsável
+--      pelo banco; os demais acessos são aprovados pela administração.
 --   4) Row Level Security (RLS): as regras de quem pode ler/alterar cada
 --      coisa passam a ser aplicadas pelo PRÓPRIO BANCO DE DADOS — não é
 --      mais o navegador quem decide isso, é o servidor do Supabase. Isso

@@ -1,0 +1,105 @@
+name: CI - Despensa Digital
+on:
+  push:
+    branches: [main, 'jarvis/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: despensa-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build e integridade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: despensa-backend
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Testes do build
+        run: node scripts/test-build-site.cjs
+      - name: Gerar e conferir distribuição
+        run: |
+          node scripts/build-site.cjs
+          node scripts/build-site.cjs --check
+          node webapp/tests/test0-modulos.js
+      - name: Verificar sintaxe JavaScript
+        run: find webapp/js -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+
+  database:
+    name: PostgreSQL isolado - RLS e transações
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-disposable
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Executar SQL em bancos descartáveis
+        env:
+          POSTGRES_CI_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash despensa-backend/scripts/test-sql-ci.sh
+
+  browser:
+    name: Chromium - testes funcionais com mock
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: despensa-backend
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Instalar Playwright fixado
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright@1.58.2
+      - name: Instalar Chromium
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Executar testes de navegador
+        run: node scripts/test-browser-ci.cjs
+
+  spreadsheet:
+    name: Lógica de planilhas - dados sintéticos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: despensa-backend
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Instalar dependência legada somente para fixtures
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund xlsx@0.18.5
+      - name: Verificar cálculo e edição de Excel
+        run: node supabase/functions/sync-planilha/teste-logica.js

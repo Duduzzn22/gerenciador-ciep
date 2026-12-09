@@ -66,3 +66,9 @@ Todas as chaves (Google Gemini, conta de serviço do Google, etc.) ficam
 guardadas exclusivamente nos **Secrets** de Edge Functions do painel do
 Supabase. Cada função em `supabase/functions/*/index.ts` tem uma seção
 "COMO CONFIGURAR" no final do arquivo, com o passo a passo completo.
+
+## CI — GitHub Actions
+
+O workflow `.github/workflows/despensa-ci.yml` executa quatro jobs independentes (build e integridade, PostgreSQL 16 descartável, Chromium com mock, lógica Excel com fixtures sintéticas). Dispara em pushes na main e branches jarvis/**, pull requests para main e execução manual quando disponível. Cada caso SQL utiliza um banco novo no container da própria execução; nenhum segredo Supabase, Google ou Netlify é usado. Não existe job de deploy. Os testes de navegador bloqueiam tráfego HTTP(S)/WebSocket e mantêm execução por file://.
+
+Para acompanhar resultados, use a aba Actions do GitHub. Falhas são bloqueios de homologação, não devem ser ocultadas. Antes de integrar à main, revisar todos os jobs e configurar regras de proteção da branch exigindo checks (não configurado nesta etapa). O stub Auth não reproduz integralmente Supabase hospedado; testes reais de Auth, Realtime, migrações incrementais, integração Drive e instalação PWA permanecem para homologação isolada. As dependências de teste diretas estão fixadas; lockfile transitivo ainda deve ser gerado em ambiente com acesso ao registro npm. xlsx@0.18.5 é dependência legada usada apenas para fixtures sintéticas neste job, não deve processar arquivos externos de produção.

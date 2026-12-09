@@ -58,8 +58,8 @@ Arquivamento lógico: a RPC marca arquivado_em e arquivado_por sem apagar regist
 | 07 | Auditoria no servidor | Implementada; homologação pendente |
 | 08 | Modularização HTML/CSS/JS | Implementada; homologação pendente |
 | 09 | Unificação da publicação | Implementada; homologação pendente |
-| 10 | GitHub Actions e testes automatizados | Próxima |
-| 11 | PWA instalável para Windows | Pendente |
+| 10 | GitHub Actions e testes automatizados | Implementação CI; execução a verificar |
+| 11 | PWA instalável para Windows | Próxima após revisão da CI |
 | 12 | UI/UX desktop para cozinha e direção | Pendente |
 | 13 | Contingência offline com sincronização segura | Pendente |
 | 14 | Homologação final e instalação na escola | Pendente |
@@ -82,4 +82,8 @@ Separado o index.html monolítico em HTML de entrada, CSS externo e 22 scripts o
 
 A cópia site-deploy deixou de ser versionada após conferência dos 31 arquivos com webapp. O build Node.js sem dependências gera a pasta a partir de deploy-files.json, com cópia binária, validação de conteúdo, exclusão de arquivos obsoletos e proteção da versão anterior quando faltam fontes. Não copiar a pasta webapp inteira para publicação. Atualizar o manifesto sempre que adicionar assets públicos. netlify.toml na raiz configura o build para deploy conectado por Git, sem conectar ou publicar o projeto. Para publicação manual, gerar e enviar a pasta site-deploy inteira. O teste test-build-site.cjs utiliza uma pasta temporária isolada; não modifica o site real. O teste test0-modulos.js requer build prévio. Não iniciar builds concorrentes na mesma pasta. Nenhuma alteração no banco, no conteúdo de execução ou no painel do Netlify. A homologação deve usar backend isolado, pois a configuração pública existente permanece no código.
 
-Próxima etapa 10: GitHub Actions e testes automatizados (sem deploy de produção).
+## Etapa 10 — integração contínua
+
+Workflow GitHub Actions com quatro jobs separados: build/sintaxe, PostgreSQL descartável com stub Auth e todos os testes SQL, Playwright Chromium com mock e rede externa bloqueada, e testes de lógica Excel com dados sintéticos. Actions fixadas por SHA, token com leitura de conteúdo, sem segredos ou deploy, timeout e cancelamento de execução anterior por ref. O runner SQL cria um banco isolado por teste, exige ID do container CI e agrega falhas sem ignorá-las. O runner de navegador agrega os testes funcionais e retorna erro se algum falhar. Convertido test-ambas.sql em teste com asserts, rollback e captura do erro de acesso esperado. Não configura proteção de branch nem muda a implantação Netlify. Resultados reais devem ser conferidos em Actions; qualquer falha precisa ser corrigida antes de integrar. Testes de migração sobre cópia real, Auth/Realtime hospedados e integrações externas continuam pendentes de homologação.
+
+Próxima etapa 11: PWA instalável para Windows, após revisão dos checks.
