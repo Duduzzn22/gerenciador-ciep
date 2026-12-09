@@ -56,7 +56,7 @@ Deno.serve(async (_req) => {
     const { data: admins, error: erroAdmins } = await admin
       .from('profiles')
       .select('id, name')
-      .eq('role', 'admin');
+      .eq('role', 'admin').eq('approved', true);
     if (erroAdmins) throw erroAdmins;
     if (!admins || admins.length === 0) {
       return new Response(JSON.stringify({ ok: true, enviado: false, motivo: 'nenhum administrador cadastrado' }), { status: 200 });

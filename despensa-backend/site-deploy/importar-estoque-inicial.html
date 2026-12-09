@@ -39,9 +39,9 @@ function mesAnterior(ano,mes){return mes===1?{ano:ano-1,mes:12}:{ano:ano,mes:mes
 async function init(){
   var s=(await sb.auth.getSession()).data.session;
   if(!s){location.href='index.html';return}
-  var perfil=await sb.from('profiles').select('name, role').eq('id',s.user.id).single();
+  var perfil=await sb.from('profiles').select('name, role, approved').eq('id',s.user.id).single();
   if(perfil.error||!perfil.data){state.carregando=false;state.erro='Não consegui carregar seu perfil.';render();return}
-  state.nomeAdmin=perfil.data.name||'Admin'; state.admin=perfil.data.role==='admin';
+  state.nomeAdmin=perfil.data.name||'Admin'; state.admin=perfil.data.approved===true&&perfil.data.role==='admin';
   if(state.admin){
     var rs=await Promise.all([
       sb.from('items').select('*'),

@@ -149,8 +149,8 @@ Deno.serve(async (req) => {
       return jsonResp({ erro: 'Não autenticado.' }, 401);
     }
     const { data: perfil, error: erroPerfil } = await clienteDoChamador
-      .from('profiles').select('role').eq('id', user.id).single();
-    if (erroPerfil || !perfil || perfil.role !== 'admin') {
+      .from('profiles').select('role, approved').eq('id', user.id).single();
+    if (erroPerfil || !perfil || perfil.approved !== true || perfil.role !== 'admin') {
       return jsonResp({ erro: 'Só um administrador pode importar nota fiscal.' }, 403);
     }
 

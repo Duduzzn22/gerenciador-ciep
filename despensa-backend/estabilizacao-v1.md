@@ -31,4 +31,10 @@ Implementada na branch: saída superior ao saldo é rejeitada integralmente, inc
 
 **Limites:** estornos sincronizados ou anteriores a saldo importado exigem conciliação administrativa; não há tela de conciliação nesta etapa. Divergências históricas não são reparadas automaticamente. Ajustes manuais diretos em produtos continuam existentes; trilha de auditoria e regras de ajuste serão tratadas na etapa 07. Uma falha de rede de resposta da RPC ainda exige conferir histórico antes de tentar novamente; esta etapa não adiciona idempotência geral de lançamentos.
 
-Próxima etapa 04: cadastro de usuários com aprovação administrativa.
+## Etapa 04 — aprovação de cadastros
+
+Novos cadastros ficam pendentes, inclusive em banco vazio. O pendente só pode consultar seu próprio perfil; não pode acessar estoque, registrar movimentações ou modificar permissões. O administrador revisa identidade, papel e área em Cadastro > Usuários > Revisar e aprovar. A aprovação gera auditoria no banco. Usuários legados ficam aprovados; revisar a lista antes da migração.
+
+**Implantação:** backup, confirmar um administrador legítimo e executar etapas anteriores e `fix-aprovacao-usuarios.sql` em uma janela de manutenção. Executar `fix-protecao-admin.sql` e `fix-unidades-tabela.sql` atualizados somente depois da aprovação (dependem da nova coluna/função). Não rodar schema.sql sobre produção existente. Republicar as telas e Edge Functions alteradas na mesma janela. Em instalação vazia, criar conta legítima, conferir o UUID em Authentication > Users e no SQL Editor do proprietário executar UPDATE public.profiles SET role='admin', area='ambas', approved=true WHERE id='<UUID verificado>'; jamais liberar a primeira conta automaticamente. Confirmar e-mail no Supabase Auth e verificar a identidade institucional antes de aprovar. Excluir perfil não exclui a conta Auth; o responsável do Supabase deve tratar recuperação se necessário. Não há validação institucional automática.
+
+Próxima etapa 05: controle de duplicidade de notas fiscais.

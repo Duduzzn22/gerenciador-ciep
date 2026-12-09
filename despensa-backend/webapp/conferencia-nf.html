@@ -142,10 +142,10 @@ async function iniciar(){
   if(!session){ state.carregando=false; state.autenticado=false; render(); return; }
   state.autenticado = true;
 
-  var perfilRes = await sb.from('profiles').select('name, role').eq('id', session.user.id).single();
+  var perfilRes = await sb.from('profiles').select('name, role, approved').eq('id', session.user.id).single();
   if(perfilRes.error || !perfilRes.data){ state.carregando=false; render(); return; }
   state.nomeAdmin = perfilRes.data.name;
-  state.admin = perfilRes.data.role === 'admin';
+  state.admin = perfilRes.data.approved === true && perfilRes.data.role === 'admin';
 
   if(state.admin){
     var catsRes = await sb.from('categories').select('*').order('nome');

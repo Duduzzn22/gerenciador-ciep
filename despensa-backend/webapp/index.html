@@ -381,7 +381,7 @@ function toast(msg){
 --------------------------------------------------------------------- */
 function currentProfile(){ return auth.profile; }
 function quemAtual(){ return auth.profile ? auth.profile.name : ''; }
-function isAdmin(){ return !!auth.profile && auth.profile.role === 'admin'; }
+function isAdmin(){ return !!auth.profile && auth.profile.approved === true && auth.profile.role === 'admin'; }
 function areaAtual(state, ui){
   var p = auth.profile;
   if(!p) return 'todos';
@@ -701,7 +701,8 @@ function renderModal(state, ui){
     var peRoleAtual = pe.role!=null ? pe.role : alvoPe.role;
     var peAreaAtual = pe.area!=null ? pe.area : (alvoPe.area==='limpeza' ? 'limpeza' : (alvoPe.area==='ambas' ? 'ambas' : 'cozinha'));
     return '<div class="overlay" data-action="close-modal"><div class="modal" data-action="noop">' +
-      '<div class="modal-title">Editar pessoa</div>' +
+      '<div class="modal-title">' + (alvoPe.approved!==true?'Revisar solicitação de acesso':'Editar pessoa') + '</div>' +
+      (alvoPe.approved!==true?'<div class="field-hint">Confirme a identidade da pessoa com a escola. Salvar e aprovar libera acesso conforme o papel e a área abaixo.</div>':'') +
       '<div class="field"><label>Nome</label><input type="text" value="' + escHtml(pe.name!=null?pe.name:alvoPe.name) + '" data-field="pe-nome" autofocus></div>' +
       '<div class="field"><label>Papel</label><select data-field="pe-role">' +
         '<option value="padrao"' + (peRoleAtual==='padrao'?' selected':'') + '>Padrão</option>' +
@@ -714,7 +715,7 @@ function renderModal(state, ui){
         '<option value="ambas"' + (peAreaAtual==='ambas'?' selected':'') + '>Cozinha e Limpeza</option>' +
       '</select></div>' +
       '<div class="field-hint">"Cozinha e Limpeza" dá acesso às duas áreas ao mesmo tempo, sem precisar ser administrador(a).</div>' : '') +
-      '<button class="btn btn-primary" type="button" data-action="salvar-edicao-perfil" data-id="' + alvoPe.id + '"' + (ui.saving?' disabled':'') + '>Salvar alterações</button>' +
+      '<button class="btn btn-primary" type="button" data-action="salvar-edicao-perfil" data-id="' + alvoPe.id + '"' + (ui.saving?' disabled':'') + '>' + (alvoPe.approved!==true?'Salvar e aprovar':'Salvar alterações') + '</button>' +
       '<button class="btn btn-ghost" type="button" data-action="close-modal">Cancelar</button>' +
     '</div></div>';
   }
@@ -831,19 +832,19 @@ function renderCadastroUsuarios(state, ui){
   var q = normalizar((ui.userSearch||'').trim());
   var profilesFiltrados = state.profiles.filter(function(p){ return !q || normalizar(p.name).indexOf(q)!==-1; });
   var rows = profilesFiltrados.map(function(p){
-    var badge = p.role==='admin' ? 'Admin' : 'Padrão';
+    var badge = p.approved!==true ? 'Pendente' : (p.role==='admin' ? 'Admin' : 'Padrão');
     var areaLbl = p.role==='padrao' ? (' · ' + areaLabel(p.area)) : '';
     return '<div class="cad-row categoria-row">' +
       '<span>' + escHtml(p.name) + ' <small>(' + badge + areaLbl + ')</small></span>' +
       '<span style="display:flex;gap:6px">' +
-        '<button class="undo-btn" type="button" data-action="editar-perfil" data-id="' + p.id + '">Editar</button>' +
+        '<button class="undo-btn" type="button" data-action="editar-perfil" data-id="' + p.id + '">' + (p.approved!==true?'Revisar e aprovar':'Editar') + '</button>' +
         '<button class="undo-btn" type="button" data-action="remover-perfil" data-id="' + p.id + '">Remover</button>' +
       '</span>' +
     '</div>';
   }).join('');
   return '' +
     '<div class="section-title" style="font-size:15px">Usuários</div>' +
-    '<div style="font-size:12px;color:var(--muted)">Pessoas novas se cadastram sozinhas na tela de login ("Criar conta") — elas entram automaticamente como "Padrão"; ajuste o papel e a área delas aqui depois.</div>' +
+    '<div style="font-size:12px;color:var(--muted)">Novos cadastros ficam pendentes e não acessam o sistema. Confira a identidade, o papel e a área antes de aprovar.</div>' +
     (state.profiles.length > 5 ? '<div class="search-row"><input class="search-input" type="text" placeholder="Buscar pessoa..." value="' + escHtml(ui.userSearch||'') + '" data-field="user-search"></div>' : '') +
     '<div class="profile-list">' + rows + '</div>' +
     (profilesFiltrados.length ? '' : (q ? '<div class="empty-note">Nenhuma pessoa encontrada com esse nome.</div>' : '<div class="empty-note">Nenhuma pessoa cadastrada ainda.</div>'));
@@ -959,7 +960,7 @@ function renderAuthScreen(){
         '<option value="cozinha"' + (auth.formArea==='cozinha'?' selected':'') + '>Cozinha</option>' +
         '<option value="limpeza"' + (auth.formArea==='limpeza'?' selected':'') + '>Limpeza</option>' +
       '</select></div>' +
-      '<div class="field-hint">Se você for a primeira pessoa a criar conta no sistema, vira administrador(a) automaticamente. As próximas entram como "padrão" e um admin ajusta o papel depois.</div>'
+      '<div class="field-hint">Toda conta nova aguarda aprovação da equipe administradora. A área escolhida será revisada antes da liberação.</div>'
     ) +
     (ehLogin ?
       '<button class="btn btn-primary" type="button" data-action="fazer-login"' + (auth.loading?' disabled':'') + '>Entrar</button>'
@@ -998,7 +999,7 @@ function paintAuth(){
   document.getElementById('root').innerHTML = renderAuthScreen();
 }
 function paint(){
-  if(!auth.session){ paintAuth(); return; }
+  if(!auth.session || !auth.profile || auth.profile.approved !== true){ paintAuth(); return; }
   document.getElementById('root').innerHTML = renderRoot(state, ui);
 }
 function debounce(fn, delayMs){
@@ -1027,6 +1028,10 @@ function mapMovement(row){
   return { id: row.id, itemId: row.item_id, type: row.type, qty: Number(row.qty), unidade: row.unidade, who: row.who_name, whoId: row.who_id, fornecedor: row.fornecedor, motivo: row.motivo, nota: row.nota, at: row.at, estornado: row.estornado, estornadoPor: row.estornado_por_nome, estornadoEm: row.estornado_em, sincronizadoEm: row.sincronizado_planilha_em };
 }
 async function carregarTudo(){
+  if(!auth.session) throw new Error('Sessão encerrada');
+  var atual=await carregarPerfil(auth.session.user.id);
+  if(!atual || atual.approved!==true){await sair();auth.info='Seu acesso está pendente ou foi removido por um administrador.';paintAuth();throw new Error('Perfil sem acesso');}
+  auth.profile=atual;
   var catsRes = await sb.from('categories').select('*').order('nome');
   if(catsRes.error) throw catsRes.error;
   var catsById = {};
@@ -1061,13 +1066,14 @@ async function carregarTudo(){
     // (guardada só no login) e mostraria abas/ações que não deveriam mais existir.
     if(auth.session){
       var perfilAtualizado = state.profiles.filter(function(p){ return p.id === auth.session.user.id; })[0];
-      if(perfilAtualizado){
+      if(perfilAtualizado && perfilAtualizado.approved === true){
         auth.profile = perfilAtualizado;
       } else {
         // A pessoa foi removida (por outro admin, ou removeu a si mesma) enquanto
         // estava com a tela aberta: desconecta e volta pra tela de login.
-        desligarRealtime();
-        auth.session = null; auth.profile = null; auth.info = 'Seu acesso foi removido por um administrador.';
+        await sair();
+        auth.info = 'Seu acesso está pendente ou foi removido por um administrador.';
+        paintAuth();
         throw { message: 'Sua conta foi removida.' };
       }
     }
@@ -1216,7 +1222,9 @@ async function executarRemoverPerfil(pid){
 }
 async function executarSalvarEdicaoPerfil(id, dados){
   await executarAcao(async function(){
-    var res = await sb.from('profiles').update({ name: dados.name, role: dados.role, area: dados.area }).eq('id', id);
+    var patch={name:dados.name,role:dados.role,area:dados.area};
+    if(dados.aprovar) patch.approved=true;
+    var res = await sb.from('profiles').update(patch).eq('id', id);
     if(res.error) throw res.error;
     var detalhe = dados._detalhe || '';
     await registrarAuditoria('perfil', quemAtual() + ' editou "' + dados.name + '"' + detalhe + '.');
@@ -1371,7 +1379,7 @@ async function onClick(e){
     var alvoRem = state.profiles.filter(function(p){ return p.id===pidRem; })[0];
     if(!alvoRem) return;
     if(alvoRem.role==='admin'){
-      var totalAdminsRem = state.profiles.filter(function(p){ return p.role==='admin'; }).length;
+      var totalAdminsRem = state.profiles.filter(function(p){ return p.approved===true && p.role==='admin'; }).length;
       if(totalAdminsRem<=1){ toast('Não é possível remover o único administrador.'); return; }
     }
     if(pidRem === auth.session.user.id){ ui.modal = { type:'confirmar-perfil', acao:'remover', id:pidRem, name:alvoRem.name }; paint(); return; }
@@ -1398,11 +1406,11 @@ async function onClick(e){
     var alvoEdit2 = state.profiles.filter(function(p){ return p.id===idEdit; })[0];
     if(!alvoEdit2) return;
     if(alvoEdit2.role==='admin' && peRole!=='admin'){
-      var totalAdminsEdit = state.profiles.filter(function(p){ return p.role==='admin'; }).length;
+      var totalAdminsEdit = state.profiles.filter(function(p){ return p.approved===true && p.role==='admin'; }).length;
       if(totalAdminsEdit<=1){ toast('Precisa existir pelo menos um administrador.'); return; }
     }
     var detalhe = (alvoEdit2.role==='admin' && peRole!=='admin') ? ' (rebaixado de administrador para padrão)' : ((alvoEdit2.role!=='admin' && peRole==='admin') ? ' (promovido a administrador)' : '');
-    var dadosEdit = {name:peNome, role:peRole, area:peArea, _detalhe: detalhe};
+    var dadosEdit = {name:peNome, role:peRole, area:peArea, _detalhe: detalhe, aprovar:alvoEdit2.approved!==true};
     var estaSeRebaixando = (idEdit === auth.session.user.id) && alvoEdit2.role==='admin' && peRole!=='admin';
     if(estaSeRebaixando){ ui.modal = { type:'confirmar-perfil', acao:'rebaixar', id:idEdit, name:peNome, dados:dadosEdit }; paint(); return; }
     executarSalvarEdicaoPerfil(idEdit, dadosEdit);
@@ -1596,7 +1604,7 @@ async function criarConta(){
     await entrarComSessao(res.data.session);
   } else {
     auth.screen = 'entrar';
-    auth.info = 'Conta criada! Verifique seu e-mail e clique no link de confirmação, depois volte aqui e entre.';
+    auth.info = 'Cadastro solicitado! Confirme seu e-mail, se necessário, e aguarde a aprovação de um administrador antes de entrar.';
     auth.formSenha=''; auth.formSenha2='';
     paintAuth();
   }
@@ -1636,6 +1644,12 @@ async function sair(){
 async function entrarComSessao(session){
   auth.session = session;
   auth.profile = await carregarPerfil(session.user.id);
+  if(auth.profile && auth.profile.approved !== true){
+    await sair();
+    auth.info='Cadastro pendente de aprovação. Aguarde a liberação de um administrador e tente entrar novamente.';
+    paintAuth();
+    return;
+  }
   if(!auth.profile){
     auth.error = 'Sua conta existe mas o perfil não foi encontrado. Fale com um administrador.';
     auth.session = null;
