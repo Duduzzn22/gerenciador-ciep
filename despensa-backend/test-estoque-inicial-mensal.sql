@@ -51,6 +51,7 @@ begin
   end;
   select qty into q from public.items where id=item;
   if q<>105 then raise exception 'rollback de lote falhou'; end if;
+  perform public.registrar_movimento(item,'saida',10,'kg');
   begin
     perform public.aplicar_estoque_inicial_planilha(ano,mes,'teste.xlsx',jsonb_build_array((payload->0)||jsonb_build_object('estoque_inicial',1)));
     raise exception 'TESTE FALHOU: saldo negativo aceito';
