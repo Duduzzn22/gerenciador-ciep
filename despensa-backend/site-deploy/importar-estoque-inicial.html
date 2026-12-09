@@ -33,6 +33,7 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){retur
 function norm(s){return String(s==null?'':s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim()}
 function fmt(n){var v=Number(n)||0;return v.toLocaleString('pt-BR',{maximumFractionDigits:3})}
 function toast(msg){var e=document.getElementById('toast');e.textContent=msg;e.classList.add('show');setTimeout(function(){e.classList.remove('show')},2800)}
+function periodoAtual(){var partes=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',year:'numeric',month:'numeric'}).formatToParts(new Date());return {ano:Number(partes.find(function(p){return p.type==='year'}).value),mes:Number(partes.find(function(p){return p.type==='month'}).value)}}
 function mesAnterior(ano,mes){return mes===1?{ano:ano-1,mes:12}:{ano:ano,mes:mes-1}}
 
 async function init(){
@@ -78,6 +79,8 @@ function mapearLinhas(linhas){
         estoque_final:Number(l.estoque_final)||0,
         origem:origem
       });
+    }else if(item){
+      throw new Error('Mais de uma linha da planilha corresponde a '+item.name+'. Confira antes de importar.');
     }else if(!item){
       novos.push({
         item_id:null,
@@ -95,13 +98,13 @@ function mapearLinhas(linhas){
 async function ler(){
   state.lendo=true;state.erro='';state.dados=null;render();
   try{
-    var hoje=new Date(),ano=hoje.getFullYear(),mes=hoje.getMonth()+1;
+    var periodo=periodoAtual(),ano=periodo.ano,mes=periodo.mes;
     var res=await sb.functions.invoke('sync-planilha',{body:{acao:'ler-estoque-anterior',ano:ano,mes:mes}});
     if(res.error)throw new Error(res.error.message||'Falha ao ler a planilha.');
     var d=res.data;
     if(d&&d.naoEncontrado)throw new Error(d.erro||'Não encontrei a planilha do mês anterior.');
     if(!d||d.ok===false)throw new Error((d&&d.erro)||'Não foi possível ler a planilha.');
-    state.dados=d;mapearLinhas(d.itens||[]);
+    mapearLinhas(d.itens||[]);state.dados=d;
   }catch(e){state.erro=e.message||String(e)}
   state.lendo=false;render();
 }
@@ -112,7 +115,7 @@ async function aplicar(){
   if(!total)return;
   var destino=state.dados.mesDestino;
   var msg='Importar '+total+' produto(s)?\n\n'+
-    state.correspondentes.length+' já cadastrado(s): a quantidade da planilha será SOMADA ao estoque atual.\n'+
+    state.correspondentes.length+' já cadastrado(s): o estoque será recalculado: saldo da planilha + entradas - saídas do mês. Ajustes manuais de saldo não registrados como movimentação podem ser substituídos. Confira antes de continuar.\n'+
     state.novos.length+' novo(s): serão cadastrados automaticamente com a quantidade da planilha.';
   if(!confirm(msg))return;
   state.aplicando=true;state.erro='';render();
@@ -121,6 +124,7 @@ async function aplicar(){
     state.correspondentes.forEach(function(x){
       payload.push({
         item_id:x.item_id,
+        qty_esperada:x.qty_atual,
         nome_produto:x.item_nome,
         genero_planilha:x.genero_planilha,
         unidade_planilha:x.unidade_planilha||x.unidade||'',
@@ -162,10 +166,10 @@ function render(){
   var c=document.getElementById('conteudo');
   if(state.carregando){c.innerHTML='<div class="form"><div class="spinner"></div><div class="muted" style="text-align:center">Carregando...</div></div>';return}
   if(!state.admin){c.innerHTML='<div class="crit-box">Esta função é exclusiva para administradores.</div>';return}
-  var hoje=new Date(),ano=hoje.getFullYear(),mes=hoje.getMonth()+1,orig=mesAnterior(ano,mes);
+  var periodo=periodoAtual(),ano=periodo.ano,mes=periodo.mes,orig=mesAnterior(ano,mes);
   var h='<div class="form"><div class="section-title">Estoque inicial de '+esc(NOMES_MES[mes-1])+'/'+ano+'</div>'+
     '<div class="info-box">O sistema vai abrir a planilha de <b>'+esc(NOMES_MES[orig.mes-1])+'/'+orig.ano+'</b>, aba <b>MENSAL</b>, e considerar somente as linhas cujo <b>Estoque Final seja maior que zero</b>.</div>'+
-    '<div class="muted">Se o produto já existir no app, a quantidade da planilha será <b>somada</b> ao estoque atual. Se não existir, o produto será <b>cadastrado automaticamente</b> na categoria Merenda, já com a quantidade da planilha.</div>'+
+    '<div class="muted">Se o produto já existir no app, o estoque será <b>recalculado</b> pelo saldo inicial da planilha e pelas movimentações do mês. Ajustes manuais de saldo não registrados como movimentação podem ser substituídos. Se não existir, o produto será <b>cadastrado automaticamente</b> na categoria Merenda, já com a quantidade da planilha.</div>'+
     '<button class="btn btn-primary" '+(state.lendo?'disabled':'')+' onclick="ler()">'+(state.lendo?'Lendo planilha...':'Ler estoque final de '+esc(NOMES_MES[orig.mes-1]))+'</button></div>';
   if(state.erro)h+='<div class="crit-box">'+esc(state.erro)+'</div>';
   if(state.dados){
@@ -174,9 +178,9 @@ function render(){
       '<div class="arquivo"><b>Arquivo:</b> '+esc(state.dados.arquivo.nome)+'<br><b>Aba:</b> '+esc(state.dados.arquivo.aba)+'<br><b>Origem:</b> '+esc(state.dados.mesOrigem.nome)+'/'+state.dados.mesOrigem.ano+' &rarr; <b>Destino:</b> '+esc(state.dados.mesDestino.nome)+'/'+state.dados.mesDestino.ano+'</div>'+
       '<div class="muted"><b>'+state.correspondentes.length+'</b> já cadastrado(s) + <b>'+state.novos.length+'</b> novo(s). Produtos com Estoque Final = 0 foram ignorados.</div>';
     if(state.correspondentes.length){
-      h+='<div class="info-box"><b>Já cadastrados:</b> a quantidade abaixo será somada ao estoque atual.</div>';
+      h+='<div class="info-box"><b>Já cadastrados:</b> a quantidade abaixo será usada como saldo inicial. O saldo final será calculado no servidor.</div>';
       state.correspondentes.forEach(function(x){
-        h+='<div class="linha"><div><div class="nome">'+esc(x.item_nome)+'</div><div class="sub">Já existe no app · '+(x.origem==='nome'?'correspondência pelo nome':'correspondência pelo mapeamento')+'</div></div><div class="qtd">+ '+fmt(x.estoque_final)+' '+esc(x.unidade||x.unidade_planilha||'')+'<div class="atual">Atual: '+fmt(x.qty_atual)+' → depois: '+fmt(x.qty_atual+x.estoque_final)+'</div></div></div>';
+        h+='<div class="linha"><div><div class="nome">'+esc(x.item_nome)+'</div><div class="sub">Já existe no app · '+(x.origem==='nome'?'correspondência pelo nome':'correspondência pelo mapeamento')+'</div></div><div class="qtd">'+fmt(x.estoque_final)+' '+esc(x.unidade||x.unidade_planilha||'')+'<div class="atual">Atual: '+fmt(x.qty_atual)+' · saldo inicial informado</div></div></div>';
       });
     }
     if(state.novos.length){
@@ -187,7 +191,7 @@ function render(){
     }
     if(state.dados.aplicado){
       var ra=state.dados.resumoAplicacao||{};
-      h+='<div class="info-box"><b>Importação aplicada.</b> '+(ra.atualizados||0)+' produto(s) atualizado(s) e '+(ra.criados||0)+' produto(s) criado(s). Repetir a mesma importação no mesmo mês não duplica as quantidades.</div>';
+      h+='<div class="info-box"><b>Importação aplicada.</b> '+(ra.atualizados||0)+' produto(s) atualizado(s) e '+(ra.criados||0)+' produto(s) criado(s). Repetir a importação recalcula o mesmo saldo a partir das movimentações do mês.</div>';
     }
     h+='<button class="btn btn-primary" '+(state.aplicando||!total?'disabled':'')+' onclick="aplicar()">'+(state.aplicando?'Aplicando...':'Confirmar importação ('+total+' produtos)')+'</button>'+
       '<button class="btn btn-ghost" '+(state.lendo?'disabled':'')+' onclick="ler()">Ler a planilha novamente</button></div>';
