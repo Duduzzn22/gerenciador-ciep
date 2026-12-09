@@ -142,7 +142,7 @@
       if (!isApproved()) return [];
       if (table === 'categories' || table === 'units' || table === 'settings') return rows;
       if (table === 'items') return rows.filter(function (i) { return podeVerArea(categoriaArea(i.category_id)); });
-      if (table === 'movements') return rows.filter(function (m) { return podeVerArea(itemArea(m.item_id)); });
+      if (table === 'movements') return rows.filter(function(m){var area=m.item_area_historico||itemArea(m.item_id);return isAdmin()||(!!area&&podeVerArea(area));});
       if (table === 'audit_log') return isAdmin() ? rows : [];
       if (table === 'fornecedor_produtos' || table === 'notas_fiscais_importadas') return isAdmin() ? rows : [];
       if (table === 'planilha_merenda_mapa') return isAdmin() ? rows : [];
@@ -376,6 +376,7 @@
       item.ajustado_em = nowIso();
       var mov = {
         id: uid(), item_id: item.id, type: args.p_tipo, qty: Number(args.p_qty), unidade: item.unit,
+        item_nome_historico:item.name,item_area_historico:area,
         who_id: session.user.id, who_name: perfil ? perfil.name : '', fornecedor: args.p_fornecedor || '',
         motivo: args.p_motivo || '', nota: args.p_nota || '', at: nowIso(), estornado: false,
         estornado_por: null, estornado_por_nome: null, estornado_em: null,
@@ -451,15 +452,37 @@
     function rpcMarcarMovimentosSincronizados(args) {
       return { data: null, error: err('Sincronização deve ser confirmada pelo servidor; acesso direto não permitido ao administrador') };
     }
+    function rpcConsultarMovimentos(args){
+      if(!isApproved())return {data:[],error:null};
+      var filtro=args.p_filtro||'todos',limite=Math.min(250,Math.max(1,Number(args.p_limite)||250));
+      var rows=checarSelectRLS('movements',db.movements).filter(function(m){
+        if(filtro==='ativos'&&m.arquivado_em)return false;
+        if(filtro==='arquivados'&&!m.arquivado_em)return false;
+        if(!['ativos','arquivados','todos'].includes(filtro))return false;
+        if(args.p_antes_at&&args.p_antes_id)return m.at<args.p_antes_at||(m.at===args.p_antes_at&&m.id<args.p_antes_id);
+        return !args.p_antes_at&&!args.p_antes_id;
+      }).sort(function(a,b){return a.at===b.at?(a.id<b.id?1:a.id>b.id?-1:0):(a.at<b.at?1:-1)});
+      return {data:clone(rows.slice(0,limite)),error:null};
+    }
+    function rpcResumoArquivamento(){
+      if(!isAdmin())return {data:{pendentes:0,arquivadas:0},error:null};
+      var limite=new Date();limite.setMonth(limite.getMonth()-(db.settings.arquivo_meses||12));
+      return {data:{pendentes:db.movements.filter(m=>!m.arquivado_em&&new Date(m.at)<limite).length,arquivadas:db.movements.filter(m=>!!m.arquivado_em).length},error:null};
+    }
     function rpcArquivarMovimentosAntigos() {
       if (!session) return { data: null, error: err('não autenticado') };
       if (!isAdmin()) return { data: null, error: err('apenas administradores podem arquivar movimentações') };
       var meses = db.settings.arquivo_meses || 12;
       var limite = new Date();
       limite.setMonth(limite.getMonth() - meses);
-      var antes = db.movements.length;
-      db.movements = db.movements.filter(function (m) { return new Date(m.at) >= limite; });
-      var total = antes - db.movements.length;
+      var total=0;
+      db.movements.forEach(function(m){
+        if(!m.arquivado_em&&new Date(m.at)<limite){
+          var item=db.items.find(i=>i.id===m.item_id);
+          if(item){m.item_nome_historico=m.item_nome_historico||item.name;m.item_area_historico=m.item_area_historico||itemArea(item.id);}
+          m.arquivado_em=nowIso();m.arquivado_por=session.user.id;total++;
+        }
+      });
       if (total > 0) {
         db.audit_log.push({
           id: uid(), tipo: 'arquivamento',
@@ -481,6 +504,8 @@
         if (name === 'importar_nota_fiscal') res = rpcImportarNota(args);
         else if (name === 'registrar_movimento') res = rpcRegistrarMovimento(args);
         else if (name === 'estornar_movimento') res = rpcEstornarMovimento(args);
+        else if (name === 'consultar_movimentos') res = rpcConsultarMovimentos(args);
+        else if (name === 'resumo_arquivamento') res = rpcResumoArquivamento();
         else if (name === 'arquivar_movimentos_antigos') res = rpcArquivarMovimentosAntigos();
         else if (name === 'marcar_movimentos_sincronizados') res = rpcMarcarMovimentosSincronizados(args);
         else res = { data: null, error: err('função rpc desconhecida: ' + name) };

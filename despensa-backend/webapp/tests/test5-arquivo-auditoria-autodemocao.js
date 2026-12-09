@@ -1,5 +1,5 @@
-// Teste 5: arquivamento de movimentações antigas (com exportação
-// obrigatória antes de apagar), trilha de auditoria, e a confirmação
+// Teste 5: arquivamento lógico sem apagar, consulta do arquivo,
+// trilha de auditoria e confirmação
 // extra antes de um admin remover o próprio acesso ou se auto-rebaixar.
 const { chromium } = require('playwright');
 const { launchOptions, abrirApp, seedPadrao, uid } = require('./helpers');
@@ -38,12 +38,22 @@ const { launchOptions, abrirApp, seedPadrao, uid } = require('./helpers');
   await page.locator('[data-action="set-tab"][data-tab="cadastro"]').click();
   await page.locator('[data-action="set-cadastro-sub"][data-sub="dados"]').click();
   await page.waitForSelector('[data-action="arquivar-antigas"]');
-  const textoBotaoArquivar = await page.locator('[data-action="arquivar-antigas"]').textContent();
-  check('Tela de dados detecta 1 movimentação pendente de arquivamento', /1 movimenta/.test(textoBotaoArquivar));
+  const resumoArquivo=await page.evaluate(async()=> (await window.__DESPENSA_TEST_CLIENT__.rpc('resumo_arquivamento')).data);
+  check('Servidor detecta 1 movimentação pendente de arquivamento',resumoArquivo.pendentes===1);
   await page.locator('[data-action="arquivar-antigas"]').click();
   await page.waitForTimeout(400);
-  const movsRestantes = await page.evaluate(() => window.__DESPENSA_TEST_CLIENT__._db.movements.length);
-  check('Movimentação antiga foi removida do histórico ativo após arquivar', movsRestantes === 0);
+  const preservado=await page.evaluate(async()=>{
+    const c=window.__DESPENSA_TEST_CLIENT__;
+    const ativos=await c.rpc('consultar_movimentos',{p_filtro:'ativos'});
+    const arquivados=await c.rpc('consultar_movimentos',{p_filtro:'arquivados'});
+    const repetir=await c.rpc('arquivar_movimentos_antigos');
+    return c._db.movements.length===1&&ativos.data.length===0&&arquivados.data.length===1&&repetir.data===0;
+  });
+  check('Arquivamento preserva registro, separa ativos e é idempotente',preservado);
+  await page.locator('[data-action="ver-arquivadas"]').click();
+  await page.waitForSelector('.hist-row');
+  check('Histórico arquivado disponível na interface',/Arquivada/.test(await page.locator('.hist-row').first().textContent()));
+  await page.locator('[data-action="set-tab"][data-tab="cadastro"]').click();
 
   // --- Auditoria ---
   await page.locator('[data-action="set-cadastro-sub"][data-sub="auditoria"]').click();

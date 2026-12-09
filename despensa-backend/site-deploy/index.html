@@ -268,7 +268,7 @@ function nomeUnidade(u){ return (u && typeof u === 'object') ? u.nome : u; }
 /* ---------------------------------------------------------------------
    CSV — igual ao app anterior, só que lendo do novo formato de estado.
 --------------------------------------------------------------------- */
-function csvCell(v){ var s = String(v==null?'':v); if(/[";\n]/.test(s)){ s = '"' + s.replace(/"/g,'""') + '"'; } return s; }
+function csvCell(v){ var s = String(v==null?'':v); if(typeof v==='string' && /^[\s\uFEFF]*[=+\-@]/.test(s) && !/^-?\d+(?:[.,]\d+)?$/.test(s.trim()))s="'"+s; if(/[";\n]/.test(s)){ s = '"' + s.replace(/"/g,'""') + '"'; } return s; }
 function rowsToCsv(rows){ return rows.map(function(r){ return r.map(csvCell).join(';'); }).join('\r\n'); }
 function buildEstoqueCsv(state){
   var rows = [['Nome','Categoria','Área','Unidade','Quantidade atual','Estoque mínimo','Situação','Cadastrado por']];
@@ -1076,14 +1076,14 @@ async function carregarTudo(){
   if(itemsRes.error) throw itemsRes.error;
   state.items = itemsRes.data.map(function(row){ return mapItem(row, catsById); });
 
-  state.historicoCompleto=false;state.historicoErro='';
+  historicoGeracao++;state.historicoCompleto=false;state.historicoErro='';
   // Uma página recente para as telas operacionais; histórico e relatórios
   // carregam todas as páginas sob demanda, sem o antigo limite silencioso.
   var movsRes=await sb.rpc('consultar_movimentos',{p_filtro:'ativos',p_limite:250});
   if(movsRes.error)throw movsRes.error;
   state.movements=movsRes.data.map(mapMovement);
   if(ui.tab==='historico'||ui.tab==='relatorios'){
-    try{await carregarHistoricoCompleto()}catch(e){state.historicoErro='Histórico incompleto: '+traduzErroAcao(e.message)}
+    try{await carregarHistoricoCompleto()}catch(e){if(e.message!=='Consulta substituída')state.historicoErro='Histórico incompleto: '+traduzErroAcao(e.message)}
   }
 
   var settingsRes = await sb.from('settings').select('*').eq('id', true).single();
@@ -1222,7 +1222,9 @@ async function exportarPlanilha(){
   if(ui.saving)return;
   ui.saving=true;paint();
   try{
+    var usuario=auth.session&&auth.session.user.id;
     var movs=await buscarHistoricoCompleto();
+    if(!auth.session||auth.session.user.id!==usuario)throw Error('Sessão alterada durante exportação');
     var hoje=new Date().toISOString().slice(0,10);
     salvarDownloadBrowser('despensa-estoque-'+hoje+'.csv',buildEstoqueCsv(state));
     salvarDownloadBrowser('despensa-movimentacoes-completo-'+hoje+'.csv',buildMovimentacoesCsv(state,movs));
