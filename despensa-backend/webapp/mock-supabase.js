@@ -394,17 +394,7 @@
       return { data: clone(mov), error: null };
     }
     function rpcMarcarMovimentosSincronizados(args) {
-      if (!session) return { data: null, error: err('não autenticado') };
-      if (!isAdmin()) return { data: null, error: err('só um administrador pode confirmar a sincronização com a planilha') };
-      var ids = args.p_ids || [];
-      var total = 0;
-      db.movements.forEach(function (m) {
-        if (ids.indexOf(m.id) !== -1 && !m.sincronizado_planilha_em) {
-          m.sincronizado_planilha_em = nowIso();
-          total++;
-        }
-      });
-      return { data: total, error: null };
+      return { data: null, error: err('Sincronização deve ser confirmada pelo servidor; acesso direto não permitido ao administrador') };
     }
     function rpcArquivarMovimentosAntigos() {
       if (!session) return { data: null, error: err('não autenticado') };

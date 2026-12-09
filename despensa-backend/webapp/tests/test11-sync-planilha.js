@@ -115,6 +115,11 @@ const { launchOptions, abrirApp, abrirSyncPlanilha, seedPadrao, uid } = require(
     check('Avisa sobre item de Cozinha sem mapeamento (Feijão)', /Feijão/.test(await page.locator('.warn-box').textContent()));
     check('Mostra a última sincronização (não "nunca")', !(/nunca/i.test(await page.locator('#conteudo').textContent())));
 
+    const acessoDireto = await page.evaluate(async (id) => {
+      const r = await window.__DESPENSA_TEST_CLIENT__.rpc('marcar_movimentos_sincronizados', {p_ids:[id]});
+      return !!r.error;
+    }, movArrozPendenteId);
+    check('Admin no navegador também não pode confirmar diretamente', acessoDireto);
     // Primeira tentativa: planilha do mês ainda não existe.
     await page.evaluate(() => {
       window.__DESPENSA_TEST_CLIENT__.__setFunctionMock('sync-planilha', function () {

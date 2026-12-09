@@ -16,7 +16,7 @@ begin
   insert into public.planilha_merenda_mapa(item_id,genero_planilha) values(item,'TESTE SYNC');
   insert into public.movements(item_id,type,qty,unidade,who_name) values(item,'entrada',1,'kg','teste') returning id into a;
   insert into public.movements(item_id,type,qty,unidade,who_name) values(item,'entrada',2,'kg','teste') returning id into b;
-  insert into public.movements(item_id,type,qty,unidade,who_name,at) values(item,'entrada',3,'kg','teste',date_trunc('month',now() at time zone 'America/Sao_Paulo') at time zone 'America/Sao_Paulo' - interval '1 second') returning id into antigo;
+  insert into public.movements(item_id,type,qty,unidade,who_name,at) values(item,'entrada',3,'kg','teste',(date_trunc('month',now() at time zone 'America/Sao_Paulo') at time zone 'America/Sao_Paulo') - interval '1 second') returning id into antigo;
   dados:=public.reservar_sync_merenda(ano,mes,'arquivo-teste',actor);
   lote:=(dados->>'id')::uuid;
   if jsonb_array_length(dados->'mov_ids')<>2 then raise exception 'competência incorreta'; end if;

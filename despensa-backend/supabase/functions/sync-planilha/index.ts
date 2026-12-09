@@ -254,6 +254,10 @@ function editarPlanilha(bytesOriginais, itens) {
     var novaEntrada = Number(ws[enderecoEntrada]?.v || 0) + e;
     var novaSaida = Number(ws[enderecoSaida]?.v || 0) + s;
     if (!Number.isFinite(novaEntrada) || !Number.isFinite(novaSaida)) throw new Error('Total inválido na planilha');
+    if ((e && novaEntrada === Number(ws[enderecoEntrada]?.v || 0)) || (s && novaSaida === Number(ws[enderecoSaida]?.v || 0))) {
+      semCorrespondencia.push(it.genero_planilha);
+      return;
+    }
     if (e) { ws[enderecoEntrada] = { ...ws[enderecoEntrada], t: 'n', v: novaEntrada }; delete ws[enderecoEntrada].w; }
     if (s) { ws[enderecoSaida] = { ...ws[enderecoSaida], t: 'n', v: novaSaida }; delete ws[enderecoSaida].w; }
     idsAplicados.push(...(it.mov_ids || []));
@@ -375,7 +379,10 @@ Deno.serve(async (req) => {
 
     // ---- Lê o corpo da requisição ----------------------------------------
     var body = await req.json().catch(() => null);
-    var acao = (body && body.acao) || 'sincronizar';
+    var acao = body && body.acao;
+    if (!['sincronizar','recuperar','ler-estoque-anterior'].includes(acao) || (body && 'itens' in body)) {
+      return jsonResp({ok:false,erro:'Requisição antiga ou inválida. Atualize a página antes de sincronizar.'});
+    }
     var agora = competenciaBrasilia();
     var ano = Number((body && body.ano) ?? agora.ano);
     var mes = Number((body && body.mes) ?? agora.mes);
@@ -442,6 +449,7 @@ Deno.serve(async (req) => {
     }
     var hashAntes = await hashBytes(bytesOriginais);
     var hashDepois = await hashBytes(resultado.bytes);
+    if (hashAntes === hashDepois) throw new Error('A planilha não mudou; nenhuma movimentação será confirmada.');
     // Detecta alterações durante o preparo. O Drive não oferece aqui uma
     // garantia transacional de exclusão de edição humana durante o upload.
     if (await hashBytes(await driveBaixarConteudo(token,achado.arquivo.id)) !== hashAntes) {
