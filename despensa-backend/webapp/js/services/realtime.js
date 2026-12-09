@@ -17,6 +17,7 @@ var recarregarTimer = null;
 function recarregarSilencioso(){
   clearTimeout(recarregarTimer);
   recarregarTimer = setTimeout(async function(){
+    if(redeOffline()||!auth.session||ui.saving)return;
     try{ await carregarTudo(); paint(); }catch(e){}
   }, 400);
 }

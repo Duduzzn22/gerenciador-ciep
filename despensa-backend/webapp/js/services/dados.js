@@ -47,7 +47,10 @@ async function carregarAuditoria(mais){
 }
 async function carregarTudo(){
   if(!auth.session) throw new Error('Sessão encerrada');
-  var atual=await carregarPerfil(auth.session.user.id);
+  if(redeOffline())throw Error('Sem internet');
+  var usuarioConsulta=auth.session.user.id;
+  var atual=await carregarPerfil(usuarioConsulta);
+  if(!auth.session||auth.session.user.id!==usuarioConsulta)throw Error('Sessão alterada');
   if(!atual || atual.approved!==true){await sair();auth.info='Seu acesso está pendente ou foi removido por um administrador.';paintAuth();throw new Error('Perfil sem acesso');}
   auth.profile=atual;
   var catsRes = await sb.from('categories').select('*').order('nome');
@@ -62,7 +65,9 @@ async function carregarTudo(){
 
   var itemsRes = await sb.from('items').select('*');
   if(itemsRes.error) throw itemsRes.error;
+  if(!auth.session||auth.session.user.id!==usuarioConsulta)throw Error('Sessão alterada');
   state.items = itemsRes.data.map(function(row){ return mapItem(row, catsById); });
+  state.estoqueUsuario=usuarioConsulta;state.estoqueAtualizadoEm=new Date().toISOString();
 
   auditoriaGeracao++;state.auditLog=[];state.auditMais=false;state.auditErro='';
   historicoGeracao++;state.historicoCompleto=false;state.historicoErro='';

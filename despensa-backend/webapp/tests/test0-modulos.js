@@ -12,7 +12,7 @@ assert.equal(html,fs.readFileSync(path.join(deploy,'index.html'),'utf8'),'HTML d
 assert.ok(!/<style(?:\s|>)/i.test(html),'CSS inline inesperado');
 assert.ok(!/<script(?:\s[^>]*?)?>\s*[^<\s]/i.test(html),'JS inline inesperado');
 const refs=[...html.matchAll(/<script\s+src="(js\/[^"]+)"\s*><\/script>/g)].map(m=>m[1]);
-assert.equal(refs.length,23,'Scripts faltando ou adicionais; revise a ordem');
+assert.equal(refs.length,24,'Scripts faltando ou adicionais; revise a ordem');
 assert.equal(new Set(refs).size,refs.length);
 assert.equal(refs[0],'js/core/cliente.js');
 assert.equal(refs.at(-1),'js/app.js');
@@ -41,4 +41,4 @@ assert.equal(sandbox.statusOf({qty:5,min:5}),'baixo');
 assert.equal(sandbox.isAdmin(),false);
 assert.equal(sandbox.csvCell('=1+1'),"'=1+1");
 assert.ok(sandbox.renderAuthScreen().includes('Despensa Digital'));
-console.log('OK: 23 scripts compilados e carregados em ordem; CSS e HTML conferidos; smoke e espelhamento aprovados.');
+console.log('OK: 24 scripts compilados e carregados em ordem; CSS e HTML conferidos; smoke e espelhamento aprovados.');

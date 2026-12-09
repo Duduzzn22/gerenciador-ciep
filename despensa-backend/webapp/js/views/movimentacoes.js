@@ -22,6 +22,7 @@ function textoPreviaMovimento(item,qty,kind){
   if(!item)return 'Escolha um produto para conferir o saldo.';
   var n=Number(qty);
   if(!Number.isFinite(n)||n<=0)return 'Informe uma quantidade maior que zero.';
+  if(redeOffline())return 'Sem internet: quantidade será guardada como pendência. O saldo disponível será conferido ao enviar.';
   if(kind==='saida'&&n>item.qty)return 'Quantidade acima do saldo disponível. Reduza a quantidade.';
   return 'Saldo previsto após '+(kind==='entrada'?'receber':'usar')+': '+fmtQty(item.qty+(kind==='entrada'?n:-n))+' '+item.unit+'. O saldo final será conferido pelo sistema.';
 }
@@ -46,7 +47,7 @@ function renderMovForm(state, ui, kind){
   '<div class="movement-heading '+kind+'"><p class="eyebrow">'+(isEntrada?'ENTRADA NA DESPENSA':'SAÍDA DA DESPENSA')+'</p><h1>'+(isEntrada?'Receber produtos':'Usar produtos')+'</h1><p>'+(isEntrada?'Registre o que chegou à escola.':'Registre o que foi retirado para uso.')+'</p></div>'+
   '<div class="movement-grid"><div class="form movement-form">' +
     '<div class="field"><label for="mov-product">1. Escolha o produto</label><select id="mov-product" data-field="form-item"' + (disab?' disabled':'') + '>' + optionsForSelect(state, ui, itemId) + '</select></div>' +
-    (item ? '<div class="picked-item"><span>Estoque atual</span><b>' + fmtQty(item.qty) + ' ' + escHtml(item.unit) + '</b></div>' : '') +
+    (item ? '<div class="picked-item"><span>'+(redeOffline()?'Último saldo consultado':'Estoque atual')+'</span><b>' + fmtQty(item.qty) + ' ' + escHtml(item.unit) + '</b></div>' : '') +
     (!isEntrada && item ? '<div class="field-hint">A saída não pode ultrapassar o saldo disponível. O banco confere o saldo novamente ao salvar.</div>' : '') +
     '<div class="field"><label for="mov-quantity">2. Informe a quantidade</label><div class="qty-row">' +
       '<button class="stepper" type="button" data-action="qty-step" data-delta="-0.5"' + (disab?' disabled':'') + '>&minus;</button>' +
@@ -60,7 +61,7 @@ function renderMovForm(state, ui, kind){
     '<div class="field"><label for="mov-reason">3. Por que o produto foi usado?</label><select id="mov-reason" data-field="form-motivo"' + (disab?' disabled':'') + '>' + REASONS_SAIDA.map(function(r){ return '<option' + (ui.formMotivo===r?' selected':'') + '>' + escHtml(r) + '</option>'; }).join('') + '</select></div>') +
     '<div class="field"><label>Observação (opcional)</label><input type="text" placeholder="Ex.: lote, nota fiscal..." value="' + escHtml(ui.formNota||'') + '" data-field="form-nota"' + (disab?' disabled':'') + '></div>' +
     '<div class="movement-preview" id="mov-preview" role="status" aria-live="polite" data-invalid="'+String(!item||!Number.isFinite(Number(qty))||Number(qty)<=0||(!isEntrada&&Number(qty)>item.qty))+'">'+escHtml(textoPreviaMovimento(item,qty,kind))+'</div>'+
-    '<button class="btn btn-primary" data-kind="' + kind + '" type="button" data-action="confirmar-mov" data-kind2="' + kind + '"' + ((disab || !item)?' disabled':'') + '>Confirmar ' + (isEntrada?'entrada':'saída') + '</button>' +
+    '<button class="btn btn-primary" data-kind="' + kind + '" type="button" data-action="confirmar-mov" data-kind2="' + kind + '"' + ((disab || !item)?' disabled':'') + '>' + (redeOffline()?'Guardar pendência de ':'Confirmar ') + (isEntrada?'entrada':'saída') + '</button>' +
   '</div>' +
   '<aside class="movement-recent"><h2>Últimas movimentações</h2>'+(recentHtml?'<div class="hist-list">'+recentHtml+'</div>':'<p class="empty-note">Nenhuma movimentação recente deste tipo.</p>')+'</aside></div>';
 }

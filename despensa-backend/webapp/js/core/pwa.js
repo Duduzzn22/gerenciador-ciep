@@ -10,7 +10,7 @@
   function standalone(){return window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true}
   function connection(){
     bar.dataset.offline=String(!navigator.onLine);
-    status.textContent=navigator.onLine?'Rede disponível':'Sem conexão — não registre movimentações; aguarde a internet.';
+    status.textContent=navigator.onLine?'Rede disponível':'Sem conexão — movimentações podem ficar pendentes na sessão aberta.';
     install.disabled=!navigator.onLine;update.disabled=!navigator.onLine;
   }
   function pending(){msg.textContent='Atualização do aplicativo disponível. Termine a operação e feche todas as janelas da Despensa antes de reabrir.';}

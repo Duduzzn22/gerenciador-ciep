@@ -5,10 +5,13 @@ async function mount(){
   var root = document.getElementById('root');
   root.addEventListener('click', onClick);
   root.addEventListener('input', onInput);
+  window.addEventListener('offline',function(){if(donoPendencias())paint()});
+  window.addEventListener('online',function(){if(donoPendencias())paint()});
+  window.addEventListener('storage',function(e){if(donoPendencias()&&e.key&&e.key.startsWith(prefixoPendencias(donoPendencias()))&&!ui.saving)paint()});
 
   sb.auth.onAuthStateChange(function(event, session){
     if(event === 'SIGNED_OUT'){
-      auth.session = null; auth.profile = null;
+      auth.session = null; auth.profile = null;limparDadosSessao();
       paintAuth();
     }
     if(event === 'PASSWORD_RECOVERY'){

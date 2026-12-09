@@ -7,6 +7,10 @@ async function onClick(e){
   var action = el.getAttribute('data-action');
 
   if(action==='noop') return;
+  if(ui.saving&&['confirmar-mov','enviar-pendencia','cancelar-pendencia','sair','set-tab','cozinha-atalho','ir-entrada','ir-saida'].includes(action))return;
+  if(donoPendencias()&&redeOffline()&&!['sair','abrir-conta','close-modal','set-tab','cozinha-atalho','ir-entrada','ir-saida','set-cat','set-grupo','stock-status','limpar-filtros','toggle-low','ver-baixo-estoque','qty-step','confirmar-mov'].includes(action)){toast('Esta ação precisa de internet. Apenas entradas e saídas podem ficar pendentes.');return;}
+  if(action==='enviar-pendencia'||action==='cancelar-pendencia'){await agirPendencia(el.getAttribute('data-id'),action==='cancelar-pendencia');return;}
+  if(action==='atualizar-estoque'){await atualizarEstoqueManual();return;}
 
   /* --- tela de login/criar conta --- */
   if(action==='auth-tab'){ auth.screen = el.getAttribute('data-tab'); auth.error=''; auth.info=''; paintAuth(); return; }
@@ -266,18 +270,11 @@ async function onClick(e){
     var qtyMov = parseFloat(ui.formQty);
     if(ui.saving) return;
     if(!Number.isFinite(qtyMov) || qtyMov<=0){ toast('Informe uma quantidade maior que zero.'); return; }
-    if(kind==='saida' && qtyMov>item.qty){ toast('Estoque insuficiente. Saldo disponível: '+fmtQty(item.qty)+' '+item.unit+'.'); return; }
+    if(!redeOffline() && kind==='saida' && qtyMov>item.qty){ toast('Estoque insuficiente. Saldo disponível: '+fmtQty(item.qty)+' '+item.unit+'.'); return; }
     var unidade = item.unit;
     var fornecedor = (ui.formFornecedor||'').trim();
     if(kind==='entrada' && !fornecedor){ toast('Informe o fornecedor para registrar a entrada.'); return; }
-    var salvo = await executarAcao(async function(){
-      var res = await sb.rpc('registrar_movimento', {
-        p_item_id: itemId, p_tipo: kind, p_qty: qtyMov, p_unidade: unidade,
-        p_fornecedor: kind==='entrada' ? fornecedor : '', p_motivo: kind==='saida' ? ui.formMotivo : '', p_nota: ui.formNota || ''
-      });
-      if(res.error) throw res.error;
-    }, kind==='entrada' ? 'Entrada registrada!' : 'Saída registrada!');
-    if(salvo){ ui.formItemId=''; ui.formQty=1; ui.formUnidade=''; ui.formFornecedor=''; ui.formMotivo=REASONS_SAIDA[0]; ui.formNota=''; paint(); }
+    await prepararMovimentoPendente(item,kind,qtyMov,kind==='entrada'?fornecedor:'',kind==='saida'?ui.formMotivo:'',ui.formNota||'');
     return;
   }
 }

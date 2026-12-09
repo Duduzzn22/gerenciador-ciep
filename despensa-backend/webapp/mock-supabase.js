@@ -36,6 +36,7 @@
       units: seed.units !== undefined ? clone(seed.units) : ['kg', 'L', 'un', 'pacote', 'cx', 'garrafa'].map(function (nome) { return { id: uid(), nome: nome, created_at: nowIso() }; }),
       items: clone(seed.items) || [],
       movements: clone(seed.movements) || [],
+      recibos_movimento: clone(seed.recibos_movimento) || [],
       audit_log: clone(seed.audit_log) || [],
       settings: clone(seed.settings) || { id: true, school_name: 'Cozinha da escola', arquivo_meses: 12, ultima_exportacao_em: null },
       fornecedor_produtos: clone(seed.fornecedor_produtos) || [],
@@ -402,6 +403,24 @@
       fireRealtime('items'); fireRealtime('movements');
       return { data: clone(mov), error: null };
     }
+    function rpcConfirmarPendencia(args){
+      if(!isApproved()||args.p_actor_id!==session.user.id)return {data:null,error:err('Perfil sem acesso à pendência')};
+      var payload=clone(args);delete payload.p_cancelar;
+      var existente=db.recibos_movimento.find(x=>x.actor===session.user.id&&x.id===args.p_operacao_id);
+      if(existente){
+        if(JSON.stringify(existente.payload)!==JSON.stringify(payload))return {data:null,error:err('Identificador já utilizado com dados diferentes')};
+        return {data:clone(existente.recibo),error:null};
+      }
+      var recibo={operacao_id:args.p_operacao_id,status:'cancelado',movimento_id:null};
+      if(!args.p_cancelar){
+        var p=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit'}).formatToParts(new Date());
+        if(args.p_competencia!==p.find(x=>x.type==='year').value+'-'+p.find(x=>x.type==='month').value)return {data:null,error:err('Competência encerrada')};
+        var r=rpcRegistrarMovimento(args);if(r.error)return r;
+        recibo.status='aplicado';recibo.movimento_id=r.data.id;
+      }
+      db.recibos_movimento.push({actor:session.user.id,id:args.p_operacao_id,payload:payload,recibo:clone(recibo)});
+      return {data:recibo,error:null};
+    }
     function rpcImportarNota(args){
       if(!isAdmin())return {data:null,error:err('Somente administrador aprovado pode importar nota fiscal')};
       var n=args.p_nota||{}, linhas=args.p_itens, chave=String(n.chave||'').replace(/[ .-]/g,'');
@@ -521,6 +540,7 @@
         if(name==='consultar_auditoria')res=rpcConsultarAuditoria(args);
         else if (name === 'importar_nota_fiscal') res = rpcImportarNota(args);
         else if (name === 'registrar_movimento') res = rpcRegistrarMovimento(args);
+        else if (name === 'confirmar_movimento_pendente') res = rpcConfirmarPendencia(args);
         else if (name === 'estornar_movimento') res = rpcEstornarMovimento(args);
         else if (name === 'consultar_movimentos') res = rpcConsultarMovimentos(args);
         else if (name === 'resumo_arquivamento') res = rpcResumoArquivamento();

@@ -70,7 +70,7 @@ async function salvarNovaSenha(){
   await entrarComSessao((res.data && res.data.session) || auth.session);
 }
 async function sair(){
-  historicoGeracao++;state.historicoCompleto=false;state.movements=[];state.arquivoResumo=null;
+  limparDadosSessao();
   desligarRealtime();
   await sb.auth.signOut();
   auth.session = null; auth.profile = null; ui.modal = null;
@@ -78,6 +78,7 @@ async function sair(){
   paintAuth();
 }
 async function entrarComSessao(session){
+  if(state.estoqueUsuario!==session.user.id)limparDadosSessao();
   auth.session = session;
   auth.profile = await carregarPerfil(session.user.id);
   if(auth.profile && auth.profile.approved !== true){

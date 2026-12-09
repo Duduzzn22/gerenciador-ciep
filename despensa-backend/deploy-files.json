@@ -20,6 +20,7 @@
   "js/services/acoes.js",
   "js/services/dados.js",
   "js/services/exportacao.js",
+  "js/services/pendencias.js",
   "js/services/realtime.js",
   "js/views/administracao.js",
   "js/views/autenticacao.js",
