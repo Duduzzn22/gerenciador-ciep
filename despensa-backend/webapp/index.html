@@ -536,6 +536,7 @@ function renderMovForm(state, ui, kind){
   '<div class="form">' +
     '<div class="field"><label>Item</label><select data-field="form-item"' + (disab?' disabled':'') + '>' + optionsForSelect(state, ui, itemId) + '</select></div>' +
     (item ? '<div class="picked-item"><span>Estoque atual</span><b>' + fmtQty(item.qty) + ' ' + escHtml(item.unit) + '</b></div>' : '') +
+    (!isEntrada && item ? '<div class="field-hint">A saída não pode ultrapassar o saldo disponível. O banco confere o saldo novamente ao salvar.</div>' : '') +
     '<div class="field"><label>Quantidade</label><div class="qty-row">' +
       '<button class="stepper" type="button" data-action="qty-step" data-delta="-0.5"' + (disab?' disabled':'') + '>&minus;</button>' +
       '<input type="number" min="0" step="0.5" style="text-align:center" value="' + qty + '" data-field="form-qty"' + (disab?' disabled':'') + '>' +
@@ -561,7 +562,7 @@ function renderHistRow(m, state, allowUndo){
     '<div class="hist-main"><div class="hist-title' + (m.estornado?' is-undone':'') + '">' + escHtml(it?it.name:'Item removido') + (m.estornado?' <span class="undo-tag">Estornada</span>':'') + '</div>' +
     '<div class="hist-sub">' + (m.who?escHtml(m.who):'Sem identificação') + (m.fornecedor?' · '+escHtml(m.fornecedor):'') + (m.motivo?' · '+escHtml(m.motivo):'') + (m.nota?' · '+escHtml(m.nota):'') + (m.estornado?' · desfeita por '+escHtml(m.estornadoPor||''):'') + '</div></div>' +
     '<div class="hist-side"><div class="hist-qty ' + m.type + '">' + (isEntrada?'+':'-') + fmtQty(m.qty) + ' ' + escHtml(un) + '</div>' +
-    (allowUndo && !m.estornado ? '<button class="undo-btn" type="button" data-action="estornar-mov" data-id="' + m.id + '">Desfazer</button>' : '') + '</div>' +
+    (allowUndo && !m.estornado ? (m.sincronizadoEm ? '<span class="undo-tag">Sincronizada · conciliar</span>' : !it ? '<span class="undo-tag">Produto removido</span>' : '<button class="undo-btn" type="button" data-action="estornar-mov" data-id="' + m.id + '"' + (ui.saving?' disabled':'') + '>Desfazer</button>') : '') + '</div>' +
   '</div>';
 }
 function renderHistorico(state, ui){
@@ -1023,7 +1024,7 @@ function mapItem(row, catsById){
   return { id: row.id, name: row.name, cat: cat ? cat.nome : '', category_id: row.category_id, unit: row.unit, qty: Number(row.qty), min: Number(row.min), criadoPor: row.criado_por, criadoEm: row.criado_em, ajustadoPor: row.ajustado_por, ajustadoEm: row.ajustado_em };
 }
 function mapMovement(row){
-  return { id: row.id, itemId: row.item_id, type: row.type, qty: Number(row.qty), unidade: row.unidade, who: row.who_name, whoId: row.who_id, fornecedor: row.fornecedor, motivo: row.motivo, nota: row.nota, at: row.at, estornado: row.estornado, estornadoPor: row.estornado_por_nome, estornadoEm: row.estornado_em };
+  return { id: row.id, itemId: row.item_id, type: row.type, qty: Number(row.qty), unidade: row.unidade, who: row.who_name, whoId: row.who_id, fornecedor: row.fornecedor, motivo: row.motivo, nota: row.nota, at: row.at, estornado: row.estornado, estornadoPor: row.estornado_por_nome, estornadoEm: row.estornado_em, sincronizadoEm: row.sincronizado_planilha_em };
 }
 async function carregarTudo(){
   var catsRes = await sb.from('categories').select('*').order('nome');
@@ -1146,14 +1147,17 @@ async function executarAcao(fn, msgSucesso, msgErroPadrao){
   ui.saving = true; paint();
   try{
     await fn();
+    // A gravação já foi confirmada. Falha ao recarregar não significa que
+    // a operação deve ser repetida, pois isso poderia duplicar movimentos.
+    try{ await carregarTudo(); if(msgSucesso) toast(msgSucesso); }
+    catch(e){ toast('Operação salva. Não repita; atualize a página para conferir.'); }
     ui.saving = false;
-    if(msgSucesso) toast(msgSucesso);
-    await carregarTudo();
     paint();
     return true;
   }catch(err){
     ui.saving = false;
     var msg = (err && err.message) ? traduzErroAcao(err.message) : (msgErroPadrao || 'Não foi possível salvar. Tente de novo.');
+    try{ await carregarTudo(); }catch(e){}
     toast(msg);
     paint();
     return false;
@@ -1231,7 +1235,7 @@ async function executarSalvarNovoItem(name, catNome, catObj, unit, qty, min){
 /* ---------------------------------------------------------------------
    EVENTOS DE CLIQUE
 --------------------------------------------------------------------- */
-function onClick(e){
+async function onClick(e){
   var el = e.target.closest('[data-action]');
   if(!el) return;
   var action = el.getAttribute('data-action');
@@ -1484,6 +1488,7 @@ function onClick(e){
     return;
   }
   if(action==='estornar-mov'){
+    if(ui.saving) return;
     var movId = el.getAttribute('data-id');
     executarAcao(async function(){
       var res = await sb.rpc('estornar_movimento', { p_mov_id: movId });
@@ -1500,18 +1505,20 @@ function onClick(e){
     var item = findItem(itemId);
     if(!item){ toast('Selecione um item.'); return; }
     var qtyMov = parseFloat(ui.formQty);
-    if(!qtyMov || qtyMov<=0){ toast('Informe uma quantidade maior que zero.'); return; }
+    if(ui.saving) return;
+    if(!Number.isFinite(qtyMov) || qtyMov<=0){ toast('Informe uma quantidade maior que zero.'); return; }
+    if(kind==='saida' && qtyMov>item.qty){ toast('Estoque insuficiente. Saldo disponível: '+fmtQty(item.qty)+' '+item.unit+'.'); return; }
     var unidade = item.unit;
     var fornecedor = (ui.formFornecedor||'').trim();
     if(kind==='entrada' && !fornecedor){ toast('Informe o fornecedor para registrar a entrada.'); return; }
-    executarAcao(async function(){
+    var salvo = await executarAcao(async function(){
       var res = await sb.rpc('registrar_movimento', {
         p_item_id: itemId, p_tipo: kind, p_qty: qtyMov, p_unidade: unidade,
         p_fornecedor: kind==='entrada' ? fornecedor : '', p_motivo: kind==='saida' ? ui.formMotivo : '', p_nota: ui.formNota || ''
       });
       if(res.error) throw res.error;
     }, kind==='entrada' ? 'Entrada registrada!' : 'Saída registrada!');
-    ui.formItemId=''; ui.formQty=1; ui.formUnidade=''; ui.formFornecedor=''; ui.formMotivo=REASONS_SAIDA[0]; ui.formNota='';
+    if(salvo){ ui.formItemId=''; ui.formQty=1; ui.formUnidade=''; ui.formFornecedor=''; ui.formMotivo=REASONS_SAIDA[0]; ui.formNota=''; paint(); }
     return;
   }
 }

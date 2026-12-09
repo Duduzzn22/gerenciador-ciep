@@ -62,7 +62,7 @@ async function selecionarItemPorNome(page, nome) {
   const qtyDepoisEstorno = (await page.locator('.item-qty b').first().textContent()).trim();
   check('Estorno da saída devolve: 12 + 3 = 15', qtyDepoisEstorno.replace(',', '.') === '15');
 
-  // Quantidade não fica negativa: tenta uma saída maior que o estoque atual.
+  // Saída superior ao saldo deve ser rejeitada sem alterar estoque nem histórico.
   await page.locator('[data-action="set-tab"][data-tab="saida"]').click();
   await selecionarItemPorNome(page, 'Arroz');
   await page.fill('[data-field="form-qty"]', '999');
@@ -70,7 +70,23 @@ async function selecionarItemPorNome(page, nome) {
   await page.waitForTimeout(400);
   await page.locator('[data-action="set-tab"][data-tab="estoque"]').click();
   const qtyDepoisSaidaGrande = (await page.locator('.item-qty b').first().textContent()).trim();
-  check('Saída maior que o estoque nunca deixa a quantidade negativa (chão em 0)', qtyDepoisSaidaGrande.replace(',', '.') === '0');
+  check('Saída maior que estoque é rejeitada; saldo continua 15', qtyDepoisSaidaGrande.replace(',', '.') === '15');
+  const db = await page.evaluate(()=>window.__DESPENSA_TEST_CLIENT__._db);
+  check('Saída inválida não entra no histórico', db.movements.length===2);
+  const direto=await page.evaluate(async ids=>{
+    const c=window.__DESPENSA_TEST_CLIENT__;
+    const invalida=await c.rpc('registrar_movimento',{p_item_id:ids.itemCozId,p_tipo:'saida',p_qty:999,p_unidade:'kg'});
+    const unidade=await c.rpc('registrar_movimento',{p_item_id:ids.itemCozId,p_tipo:'entrada',p_qty:2,p_unidade:'L'});
+    const saida=await c.rpc('registrar_movimento',{p_item_id:ids.itemCozId,p_tipo:'saida',p_qty:15,p_unidade:'kg'});
+    const entrada=c._db.movements.find(m=>m.type==='entrada');
+    const estorno=await c.rpc('estornar_movimento',{p_mov_id:entrada.id});
+    const saldo=c._db.items.find(i=>i.id===ids.itemCozId).qty;
+    return {invalida:!!invalida.error,unidade:!!unidade.error,saida:!saida.error,estorno:!!estorno.error,saldo,entradaEstornada:entrada.estornado};
+  },seed.ids);
+  check('RPC rejeita saída acima do saldo', direto.invalida);
+  check('RPC rejeita alteração de unidade pela movimentação', direto.unidade);
+  check('Saída exatamente igual ao saldo funciona', direto.saida && direto.saldo===0);
+  check('Estorno de entrada já consumida não altera histórico', direto.estorno && !direto.entradaEstornada);
 
   await page.close();
   await browser.close();

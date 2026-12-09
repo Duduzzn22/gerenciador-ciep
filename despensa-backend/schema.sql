@@ -285,50 +285,58 @@ create or replace function public.registrar_movimento(
 returns public.movements
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_area_item text;
   v_qty_atual numeric;
-  v_delta numeric;
+  v_unidade text;
+  v_nova_qty numeric;
   v_nome text;
+  v_role text;
+  v_area_usuario text;
   v_mov public.movements;
 begin
-  if p_tipo not in ('entrada','saida') then
-    raise exception 'tipo inválido: %', p_tipo;
+  if auth.uid() is null then raise exception 'Sessão não autenticada'; end if;
+  select name, role, area into v_nome, v_role, v_area_usuario
+    from public.profiles where id=auth.uid();
+  if not found then raise exception 'Perfil sem acesso'; end if;
+  if p_tipo is null or p_tipo not in ('entrada','saida') then
+    raise exception 'tipo de movimento inválido';
   end if;
-  if p_qty is null or p_qty <= 0 then
-    raise exception 'quantidade precisa ser maior que zero';
-  end if;
-
-  select c.area, i.qty into v_area_item, v_qty_atual
-  from public.items i join public.categories c on c.id = i.category_id
-  where i.id = p_item_id
-  for update of i;
-
-  if not found then
-    raise exception 'item não encontrado';
+  if p_qty is null or p_qty <= 0 or p_qty::text in ('NaN','Infinity','-Infinity') then
+    raise exception 'quantidade precisa ser finita e maior que zero';
   end if;
 
-  if not (public.is_admin() or v_area_item = public.my_area() or public.my_area() = 'ambas') then
+  -- A trava de linha serializa entradas, saídas e ajustes concorrentes.
+  select c.area, i.qty, i.unit into v_area_item, v_qty_atual, v_unidade
+    from public.items i join public.categories c on c.id=i.category_id
+    where i.id=p_item_id for update of i;
+  if not found then raise exception 'item não encontrado'; end if;
+  if (v_role='admin' or v_area_usuario='ambas' or v_area_item=v_area_usuario) is not true then
     raise exception 'sem permissão para esta área';
   end if;
+  if p_unidade is distinct from v_unidade then
+    raise exception 'Unidade diferente da cadastrada. Atualize o produto e tente novamente.';
+  end if;
+  if v_qty_atual::text in ('NaN','Infinity','-Infinity') then
+    raise exception 'Saldo inválido; solicite conciliação administrativa';
+  end if;
 
-  select name into v_nome from public.profiles where id = auth.uid();
+  if p_tipo='saida' and p_qty>v_qty_atual then
+    raise exception 'Estoque insuficiente. Saldo disponível: % %.', v_qty_atual, v_unidade;
+  end if;
+  v_nova_qty := v_qty_atual + case when p_tipo='entrada' then p_qty else -p_qty end;
+  if v_nova_qty::text in ('NaN','Infinity','-Infinity') or v_nova_qty<0 then
+    raise exception 'Saldo resultante inválido';
+  end if;
 
-  v_delta := case when p_tipo = 'entrada' then p_qty else -p_qty end;
-  update public.items
-    set qty = greatest(0, qty + v_delta),
-        unit = p_unidade,
-        ajustado_por = v_nome,
-        ajustado_em = now()
-    where id = p_item_id;
-
-  insert into public.movements (item_id, type, qty, unidade, who_id, who_name, fornecedor, motivo, nota, at)
-  values (p_item_id, p_tipo, p_qty, p_unidade, auth.uid(), coalesce(v_nome, 'desconhecido'),
-          p_fornecedor, p_motivo, p_nota, now())
-  returning * into v_mov;
-
+  update public.items set qty=v_nova_qty, ajustado_por=v_nome, ajustado_em=now()
+    where id=p_item_id;
+  insert into public.movements(item_id,type,qty,unidade,who_id,who_name,fornecedor,motivo,nota,at)
+    values(p_item_id,p_tipo,p_qty,v_unidade,auth.uid(),coalesce(v_nome,'desconhecido'),
+      p_fornecedor,p_motivo,p_nota,now())
+    returning * into v_mov;
   return v_mov;
 end;
 $$;
@@ -339,36 +347,72 @@ create or replace function public.estornar_movimento(p_mov_id uuid)
 returns public.movements
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_mov public.movements;
+  v_item_id uuid;
   v_area_item text;
+  v_qty_atual numeric;
+  v_unidade text;
+  v_nova_qty numeric;
   v_nome text;
+  v_role text;
+  v_area_usuario text;
 begin
-  select m.* into v_mov from public.movements m where m.id = p_mov_id for update;
+  if auth.uid() is null then raise exception 'Sessão não autenticada'; end if;
+  select name, role, area into v_nome, v_role, v_area_usuario
+    from public.profiles where id=auth.uid();
+  if not found then raise exception 'Perfil sem acesso'; end if;
+
+  -- Trava primeiro o item, depois o movimento (ordem consistente com a
+  -- alteração/exclusão do produto). Revalida o vínculo depois da trava.
+  select item_id into v_item_id from public.movements where id=p_mov_id;
   if not found then raise exception 'movimentação não encontrada'; end if;
-  if v_mov.estornado then raise exception 'movimentação já estornada'; end if;
-
-  select c.area into v_area_item
-  from public.items i join public.categories c on c.id = i.category_id
-  where i.id = v_mov.item_id;
-
-  if not (public.is_admin() or v_area_item = public.my_area() or public.my_area() = 'ambas') then
+  if v_item_id is null then raise exception 'Não é possível estornar: produto removido'; end if;
+  select c.area,i.qty,i.unit into v_area_item,v_qty_atual,v_unidade
+    from public.items i join public.categories c on c.id=i.category_id
+    where i.id=v_item_id for update of i;
+  if not found then raise exception 'Não é possível estornar: produto removido'; end if;
+  if (v_role='admin' or v_area_usuario='ambas' or v_area_item=v_area_usuario) is not true then
     raise exception 'sem permissão para esta área';
   end if;
 
-  select name into v_nome from public.profiles where id = auth.uid();
+  select * into v_mov from public.movements where id=p_mov_id for update;
+  if not found then raise exception 'movimentação não encontrada'; end if;
+  if v_mov.item_id is distinct from v_item_id then raise exception 'Produto alterado; atualize e tente novamente'; end if;
+  if v_mov.estornado then raise exception 'movimentação já estornada'; end if;
+  if v_mov.sincronizado_planilha_em is not null then
+    raise exception 'Movimentação já sincronizada com Excel; solicite conciliação administrativa';
+  end if;
+  if v_mov.unidade is distinct from v_unidade then
+    raise exception 'Unidade do produto mudou desde a movimentação; solicite conciliação administrativa';
+  end if;
+  if v_mov.qty::text in ('NaN','Infinity','-Infinity') or v_qty_atual::text in ('NaN','Infinity','-Infinity') then
+    raise exception 'Saldo ou movimentação inválida; solicite conciliação administrativa';
+  end if;
 
-  update public.items
-    set qty = greatest(0, qty + (case when v_mov.type = 'entrada' then -v_mov.qty else v_mov.qty end))
-    where id = v_mov.item_id;
+  -- Um saldo inicial importado depois do movimento já incorpora o passado.
+  -- Estornar um movimento anterior alteraria esse saldo de forma incorreta.
+  if exists (select 1 from public.estoque_inicial_planilha e
+      where e.item_id=v_item_id and (e.ano*12+e.mes)>
+        (extract(year from v_mov.at at time zone 'America/Sao_Paulo')::int*12+
+         extract(month from v_mov.at at time zone 'America/Sao_Paulo')::int)) then
+    raise exception 'Movimentação anterior ao saldo inicial importado; solicite conciliação administrativa';
+  end if;
 
-  update public.movements
-    set estornado = true, estornado_por = auth.uid(), estornado_por_nome = v_nome, estornado_em = now()
-    where id = p_mov_id
-    returning * into v_mov;
+  v_nova_qty := v_qty_atual + case when v_mov.type='entrada' then -v_mov.qty else v_mov.qty end;
+  if v_nova_qty<0 then
+    raise exception 'Estoque insuficiente para estornar a entrada. Saldo disponível: % %.',v_qty_atual,v_unidade;
+  end if;
+  if v_nova_qty::text in ('NaN','Infinity','-Infinity') then raise exception 'Saldo resultante inválido'; end if;
 
+  update public.items set qty=v_nova_qty,ajustado_por=v_nome,ajustado_em=now()
+    where id=v_item_id;
+  -- A proteção da etapa 02 impede estorno de movimentos reservados.
+  -- Qualquer erro no UPDATE desfaz também a alteração de saldo acima.
+  update public.movements set estornado=true,estornado_por=auth.uid(),estornado_por_nome=v_nome,estornado_em=now()
+    where id=p_mov_id returning * into v_mov;
   return v_mov;
 end;
 $$;
@@ -1037,5 +1081,14 @@ do $$ begin
   if exists(select 1 from pg_roles where rolname='service_role') then
     execute 'grant select on public.sync_merenda_lotes to service_role';
     execute 'grant execute on function public.reservar_sync_merenda(int,int,text,uuid), public.preparar_sync_merenda(uuid,uuid[],text,text), public.finalizar_sync_merenda(uuid,text), public.cancelar_reserva_sync_merenda(uuid) to service_role';
+  end if;
+end $$;
+
+-- Etapa 03: restringe RPCs de movimentação a usuários autenticados.
+revoke execute on function public.registrar_movimento(uuid,text,numeric,text,text,text,text), public.estornar_movimento(uuid) from public;
+grant execute on function public.registrar_movimento(uuid,text,numeric,text,text,text,text), public.estornar_movimento(uuid) to authenticated;
+do $$ begin
+  if exists(select 1 from pg_roles where rolname='anon') then
+    execute 'revoke execute on function public.registrar_movimento(uuid,text,numeric,text,text,text,text), public.estornar_movimento(uuid) from anon';
   end if;
 end $$;

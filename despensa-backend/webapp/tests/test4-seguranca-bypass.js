@@ -72,6 +72,14 @@ const { launchOptions, abrirApp, seedPadrao } = require('./helpers');
   }, seed.ids);
   check('(controle) Registrar movimento NA própria área funciona normalmente', !r6.error);
 
+  const rSaldo = await page.evaluate(async ids=>{
+    const c=window.__DESPENSA_TEST_CLIENT__;
+    const anterior=c._db.items.find(i=>i.id===ids.itemCozId).qty;
+    const n=c._db.movements.length;
+    const r=await c.rpc('registrar_movimento',{p_item_id:ids.itemCozId,p_tipo:'saida',p_qty:999,p_unidade:'kg'});
+    return !!r.error && c._db.items.find(i=>i.id===ids.itemCozId).qty===anterior && c._db.movements.length===n;
+  },seed.ids);
+  check('Saída inválida via RPC rejeitada sem alteração de saldo/histórico', rSaldo);
   // 7) Tenta rebaixar/remover o ÚLTIMO administrador direto pelo backend.
   const r7 = await page.evaluate(async (ids) => {
     const res = await window.__DESPENSA_TEST_CLIENT__.from('profiles').update({ role: 'padrao', area: 'cozinha' }).eq('id', ids.adminId);

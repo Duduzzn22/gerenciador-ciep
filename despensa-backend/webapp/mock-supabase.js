@@ -351,20 +351,23 @@
     function rpcRegistrarMovimento(args) {
       if (!session) return { data: null, error: err('não autenticado') };
       if (args.p_tipo !== 'entrada' && args.p_tipo !== 'saida') return { data: null, error: err('tipo de movimento inválido') };
-      if (!(args.p_qty > 0)) return { data: null, error: err('quantidade deve ser maior que zero') };
+      if (!Number.isFinite(Number(args.p_qty)) || !(Number(args.p_qty) > 0)) return { data: null, error: err('quantidade precisa ser finita e maior que zero') };
+      if (!myProfile()) return { data: null, error: err('Perfil sem acesso') };
       var item = db.items.filter(function (i) { return i.id === args.p_item_id; })[0];
       if (!item) return { data: null, error: err('item não encontrado') };
       var area = categoriaArea(item.category_id);
       if (!podeVerArea(area)) return { data: null, error: err('sem permissão para esta área') };
       var perfil = myProfile();
-      var delta = args.p_tipo === 'entrada' ? args.p_qty : -args.p_qty;
-      var novaQty = Math.max(0, Number(item.qty) + delta);
+      if(args.p_unidade !== item.unit) return {data:null,error:err('Unidade diferente da cadastrada')};
+      var delta = args.p_tipo === 'entrada' ? Number(args.p_qty) : -Number(args.p_qty);
+      var novaQty = Number(item.qty) + delta;
+      if(novaQty<0) return {data:null,error:err('Estoque insuficiente. Saldo disponível: '+item.qty+' '+item.unit+'.')};
+      if(!Number.isFinite(novaQty)) return {data:null,error:err('Saldo resultante inválido')};
       item.qty = novaQty;
-      item.unit = args.p_unidade || item.unit;
       item.ajustado_por = perfil ? perfil.name : null;
       item.ajustado_em = nowIso();
       var mov = {
-        id: uid(), item_id: item.id, type: args.p_tipo, qty: args.p_qty, unidade: args.p_unidade,
+        id: uid(), item_id: item.id, type: args.p_tipo, qty: Number(args.p_qty), unidade: item.unit,
         who_id: session.user.id, who_name: perfil ? perfil.name : '', fornecedor: args.p_fornecedor || '',
         motivo: args.p_motivo || '', nota: args.p_nota || '', at: nowIso(), estornado: false,
         estornado_por: null, estornado_por_nome: null, estornado_em: null,
@@ -381,11 +384,16 @@
       var area = movimentoArea(mov);
       if (!podeVerArea(area)) return { data: null, error: err('sem permissão para esta área') };
       var item = db.items.filter(function (i) { return i.id === mov.item_id; })[0];
-      if (item) {
-        var deltaInverso = mov.type === 'entrada' ? -mov.qty : mov.qty;
-        item.qty = Math.max(0, Number(item.qty) + deltaInverso);
-      }
+      if (!myProfile()) return {data:null,error:err('Perfil sem acesso')};
+      if (!item) return {data:null,error:err('Não é possível estornar: produto removido')};
+      if (mov.sincronizado_planilha_em) return {data:null,error:err('Movimentação já sincronizada com Excel; solicite conciliação administrativa')};
+      if (mov.unidade!==item.unit) return {data:null,error:err('Unidade do produto mudou desde a movimentação')};
+      var deltaInverso = mov.type === 'entrada' ? -Number(mov.qty) : Number(mov.qty);
+      var novaQty=Number(item.qty)+deltaInverso;
+      if(novaQty<0) return {data:null,error:err('Estoque insuficiente para estornar a entrada')};
+      if(!Number.isFinite(novaQty)) return {data:null,error:err('Saldo resultante inválido')};
       var perfil = myProfile();
+      item.qty=novaQty;item.ajustado_por=perfil.name;item.ajustado_em=nowIso();
       mov.estornado = true;
       mov.estornado_por = session.user.id;
       mov.estornado_por_nome = perfil ? perfil.name : '';
