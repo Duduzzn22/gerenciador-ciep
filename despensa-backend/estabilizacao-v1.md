@@ -43,4 +43,25 @@ A chave de 44 dígitos é conferida pelo servidor (formato, dígito verificador,
 
 **Implantação:** backup e homologação após etapas 01–04; aplicar `fix-importacao-nf.sql` e publicar as duas telas de conferência e a Edge Function ler-nf. Retirar versões antigas do frontend/cache; o fluxo anterior de lançamentos individuais não fornece garantia de deduplicação. Rodar `test-importacao-nf.sql` e Playwright 10 em ambiente descartável. Antes de liberar, conciliar notas legadas já importadas: o histórico anterior não possui chave fiscal. A detecção por fornecedor/número é apenas conservadora e incompleta; arquivamentos anteriores, nomes divergentes e lançamentos manuais podem impedir a detecção. Não reimportar notas anteriores sem conferência. O sistema não consulta SEFAZ nem certifica autenticidade fiscal; conferência do documento original é necessária. Não há cancelamento/reimportação automática de nota estornada; conciliação deve ser administrativa. A deduplicação se aplica à RPC nova, não a entradas manuais genéricas.
 
-Próxima etapa 06: arquivamento seguro de movimentações.
+## Etapa 06 — arquivamento persistente
+
+Arquivamento lógico: a RPC marca arquivado_em e arquivado_por sem apagar registros nem modificar saldos. Preserva o histórico fiscal e as pendências de sincronização Excel; ignora movimentos reservados em lotes ativos. Guarda nome/área históricos do produto, com preenchimento dos legados quando a relação ainda existe. Consulta por páginas de até 250 (cursor data/UUID), sem o limite silencioso anterior. Histórico oferece ativos/arquivados/todos; relatórios incluem arquivados; exportação CSV consulta todas as páginas visíveis, independente de arquivar. O botão de arquivo não depende de download.
+
+**Implantação:** backup, aplicar `fix-arquivamento-seguro.sql` após etapa 05 e publicar index.html das duas pastas. Testar `test-arquivamento-seguro.sql` e Playwright 5 em homologação. Registros apagados por versões antigas só podem ser recuperados de backups anteriores; não foram recriados. Nome/área de registros legados representam a informação atualmente disponível, não necessariamente a original. Arquivamento lógico não reduz espaço físico do banco; monitorar volume e avaliar partições se necessário. A exportação percorre páginas e não é snapshot transacional de backup; conservar backups do PostgreSQL. Movimentos pendentes de sincronização ainda podem ser sincronizados após arquivar. Registros arquivados não aparecem na lista de desfazer recente; conciliação administrativa ainda necessária. Relatórios de registros legados sem área conhecida podem não incluí-los nos filtros por área.
+
+## Plano aprovado de continuidade (14 etapas)
+
+| Etapa | Escopo | Situação |
+|---|---|---|
+| 01–05 | Estoque mensal, Excel, saldo/estorno, aprovação, NF | Implementadas; homologação pendente |
+| 06 | Arquivamento seguro | Implementada; homologação pendente |
+| 07 | Auditoria no servidor | Próxima |
+| 08 | Modularização HTML/CSS/JS | Pendente |
+| 09 | Unificação da publicação | Pendente |
+| 10 | GitHub Actions e testes automatizados | Pendente |
+| 11 | PWA instalável para Windows | Pendente |
+| 12 | UI/UX desktop para cozinha e direção | Pendente |
+| 13 | Contingência offline com sincronização segura | Pendente |
+| 14 | Homologação final e instalação na escola | Pendente |
+
+Decisão aprovada: manter aplicação web, Supabase, Netlify e GitHub; distribuir como PWA instalada no Windows após as implementações, com instalação via navegador compatível e instruções/atalho de distribuição. Avaliar pacote instalador Windows opcional (não um backend nativo separado) na etapa 11. Priorizar segurança de cache, atualizações versionadas e rollback; gravações somente online até validar fila offline idempotente. Não distribuir em produção antes da homologação final. A integração com BN 360 permanece evolução futura.

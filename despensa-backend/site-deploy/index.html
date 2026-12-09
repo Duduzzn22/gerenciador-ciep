@@ -308,15 +308,15 @@ function buildListaCompras(state){
 }
 function buildMovimentacoesCsv(state, movsOverride){
   var movs = movsOverride || state.movements;
-  var rows = [['Data','Horário','Dia da semana','Mês','Item','Tipo','Quantidade','Unidade','Quem registrou','Fornecedor','Motivo','Observação','Estornada','Estornada por','Estornada em']];
+  var rows = [['Data','Horário','Dia da semana','Mês','Item','Tipo','Quantidade','Unidade','Quem registrou','Fornecedor','Motivo','Observação','Estornada','Estornada por','Estornada em','Arquivada em','ID da movimentação','Área histórica']];
   movs.slice().sort(function(a,b){ return new Date(a.at) - new Date(b.at); }).forEach(function(m){
     var it = state.items.filter(function(i){ return i.id===m.itemId; })[0];
     var d = new Date(m.at);
     rows.push([
       d.toLocaleDateString('pt-BR'), fmtTime(m.at), d.toLocaleDateString('pt-BR', {weekday:'long'}), NOMES_MES[d.getMonth()] + ' de ' + d.getFullYear(),
-      it?it.name:'Item removido', m.type==='entrada'?'Entrada':'Saída',
+      m.itemNomeHistorico||(it?it.name:'Item removido'), m.type==='entrada'?'Entrada':'Saída',
       fmtQty(m.qty), m.unidade || (it?it.unit:''), m.who||'', m.fornecedor||'', m.motivo||'', m.nota||'',
-      m.estornado ? 'Sim' : 'Não', m.estornadoPor || '', m.estornadoEm ? fmtDateTime(m.estornadoEm) : ''
+      m.estornado ? 'Sim' : 'Não', m.estornadoPor || '', m.estornadoEm ? fmtDateTime(m.estornadoEm) : '', m.arquivadoEm?fmtDateTime(m.arquivadoEm):'',m.id,m.itemAreaHistorico||''
     ]);
   });
   return rowsToCsv(rows);
@@ -332,16 +332,13 @@ function salvarDownloadBrowser(filename, content){
 }
 
 /* ---------------------------------------------------------------------
-   ARQUIVAMENTO — helpers de data (a decisão de apagar de verdade é do
-   banco, via RPC arquivar_movimentos_antigos; aqui só calculamos o que
-   SERIA arquivado, para mostrar o aviso e gerar o CSV antes de mandar
-   apagar).
+   ARQUIVAMENTO — marcação persistente no banco, sem exclusão.
 --------------------------------------------------------------------- */
 function mesesAtras(n){ var d = new Date(); d.setMonth(d.getMonth() - n); return d; }
 function prazoArquivoMeses(state){ var n = parseInt(state && state.arquivoMeses, 10); return (n && n>0) ? n : 12; }
 function movimentacoesParaArquivar(state){
   var corte = mesesAtras(prazoArquivoMeses(state));
-  return state.movements.filter(function(m){ return new Date(m.at) < corte; });
+  return state.movements.filter(function(m){ return !m.arquivadoEm && new Date(m.at) < corte; });
 }
 
 /* ---------------------------------------------------------------------
@@ -357,9 +354,9 @@ var auth = { session:null, profile:null, screen:'entrar', loading:true, error:''
 // PASSWORD_RECOVERY do Supabase disparar antes de mount() se inscrever
 // pra escutá-lo.
 var vindoDeRecuperacaoSenha = /type=recovery/.test(window.location.hash) || /type=recovery/.test(window.location.search);
-var state = { schoolName:'Cozinha da escola', items:[], movements:[], categorias:[], unidades:[], profiles:[], auditLog:[], planilhaMapa:[], arquivoMeses:12, ultimaExportacaoEm:null };
+var state = { schoolName:'Cozinha da escola', items:[], movements:[], categorias:[], unidades:[], profiles:[], auditLog:[], planilhaMapa:[], arquivoMeses:12, ultimaExportacaoEm:null, arquivoResumo:null, historicoCompleto:false, historicoErro:'' };
 var ui = { tab:'estoque', search:'', userSearch:'', categoryFilter:'todas', grupoFilter:'todos', showLowOnly:false, modal:null, cadastroSub:'produtos',
-  formItemId:'', formQty:1, formUnidade:'', formFornecedor:'', formMotivo:REASONS_SAIDA[0], formNota:'', histSearch:'',
+  formItemId:'', formQty:1, formUnidade:'', formFornecedor:'', formMotivo:REASONS_SAIDA[0], formNota:'', histSearch:'', histFiltro:'ativos',
   relArea:'todos', relMes:(new Date().getMonth()+1), relAno:(new Date().getFullYear()), saving:false };
 var toastTimer = null;
 
@@ -427,7 +424,7 @@ function renderAlertaEstoque(state, ui){
 function renderAlertaArquivo(state, ui){
   if(!isAdmin()) return '';
   if(ui.tab==='cadastro' && ui.cadastroSub==='dados') return '';
-  var pendentes = movimentacoesParaArquivar(state).length;
+  var pendentes = state.arquivoResumo ? Number(state.arquivoResumo.pendentes) : 0;
   if(!pendentes) return '';
   return '<button class="alert-banner baixo" type="button" data-action="ir-arquivar">' + pendentes + ' movimentação(ões) com mais de ' + prazoArquivoMeses(state) + ' meses prontas para arquivar</button>';
 }
@@ -527,7 +524,7 @@ function renderMovForm(state, ui, kind){
   var item = state.items.filter(function(i){return i.id===itemId;})[0];
   var qty = ui.formQty==null ? 1 : ui.formQty;
   var unidade = item ? item.unit : '';
-  var recent = state.movements.filter(function(m){return m.type===kind;}).slice(-5).reverse();
+  var recent = state.movements.filter(function(m){return m.type===kind && !m.arquivadoEm;}).sort(function(a,b){return new Date(b.at)-new Date(a.at)}).slice(0,5);
   var recentHtml = recent.map(function(m){ return renderHistRow(m, state, true); }).join('');
   var fornecedores = isEntrada ? fornecedoresConhecidos(state) : [];
   var disab = ui.saving;
@@ -559,18 +556,20 @@ function renderHistRow(m, state, allowUndo){
   return '<div class="hist-row">' +
     '<div class="hist-time">' + fmtTime(m.at) + '</div>' +
     '<div class="hist-icon ' + m.type + '">' + (isEntrada?ICONS.down:ICONS.up) + '</div>' +
-    '<div class="hist-main"><div class="hist-title' + (m.estornado?' is-undone':'') + '">' + escHtml(it?it.name:'Item removido') + (m.estornado?' <span class="undo-tag">Estornada</span>':'') + '</div>' +
+    '<div class="hist-main"><div class="hist-title' + (m.estornado?' is-undone':'') + '">' + escHtml(m.itemNomeHistorico||(it?it.name:'Item removido')) + (m.arquivadoEm?' <span class="undo-tag">Arquivada</span>':'') + (m.estornado?' <span class="undo-tag">Estornada</span>':'') + '</div>' +
     '<div class="hist-sub">' + (m.who?escHtml(m.who):'Sem identificação') + (m.fornecedor?' · '+escHtml(m.fornecedor):'') + (m.motivo?' · '+escHtml(m.motivo):'') + (m.nota?' · '+escHtml(m.nota):'') + (m.estornado?' · desfeita por '+escHtml(m.estornadoPor||''):'') + '</div></div>' +
     '<div class="hist-side"><div class="hist-qty ' + m.type + '">' + (isEntrada?'+':'-') + fmtQty(m.qty) + ' ' + escHtml(un) + '</div>' +
-    (allowUndo && !m.estornado ? (m.sincronizadoEm ? '<span class="undo-tag">Sincronizada · conciliar</span>' : !it ? '<span class="undo-tag">Produto removido</span>' : '<button class="undo-btn" type="button" data-action="estornar-mov" data-id="' + m.id + '"' + (ui.saving?' disabled':'') + '>Desfazer</button>') : '') + '</div>' +
+    (allowUndo && !m.estornado && !m.arquivadoEm ? (m.sincronizadoEm ? '<span class="undo-tag">Sincronizada · conciliar</span>' : !it ? '<span class="undo-tag">Produto removido</span>' : '<button class="undo-btn" type="button" data-action="estornar-mov" data-id="' + m.id + '"' + (ui.saving?' disabled':'') + '>Desfazer</button>') : '') + '</div>' +
   '</div>';
 }
 function renderHistorico(state, ui){
   var q = normalizar((ui.histSearch||'').trim());
   var list = state.movements.slice().sort(function(a,b){ return new Date(b.at) - new Date(a.at); }).filter(function(m){
+    if(ui.histFiltro==='ativos'&&m.arquivadoEm)return false;
+    if(ui.histFiltro==='arquivados'&&!m.arquivadoEm)return false;
     if(!q) return true;
     var it = state.items.filter(function(i){return i.id===m.itemId;})[0];
-    var name = it? normalizar(it.name) : '';
+    var name = normalizar(m.itemNomeHistorico||(it?it.name:''));
     return name.indexOf(q)!==-1 || normalizar(m.who||'').indexOf(q)!==-1 || normalizar(m.fornecedor||'').indexOf(q)!==-1 || normalizar(m.motivo||'').indexOf(q)!==-1;
   });
   var byDay = {}, order = [];
@@ -581,6 +580,8 @@ function renderHistorico(state, ui){
   }).join('');
   return '' +
   '<div class="section-title">Histórico de movimentações</div>' +
+  '<div class="field"><label>Exibir</label><select data-field="hist-filtro">'+['ativos','arquivados','todos'].map(function(v){return '<option value="'+v+'" '+(ui.histFiltro===v?'selected':'')+'>'+({ativos:'Ativas',arquivados:'Arquivadas',todos:'Todas'})[v]+'</option>'}).join('')+'</select></div>' +
+  (!state.historicoCompleto?'<div class="field-hint">'+escHtml(state.historicoErro||'Consultando histórico completo…')+'</div><button class="btn btn-ghost" data-action="recarregar-historico">Recarregar histórico</button>':'') +
   '<div class="field-hint">Pra desfazer uma entrada ou saída, use o botão "Desfazer" que aparece em "Últimas registradas" nas abas Entrada/Saída (só fica disponível ali, logo depois de registrar).</div>' +
   '<div class="search-row"><input class="search-input" type="text" placeholder="Buscar por item, fornecedor ou nome..." value="' + escHtml(ui.histSearch||'') + '" data-field="hist-search"></div>' +
   (groupsHtml || '<div class="empty-note">Nenhuma movimentação registrada ainda.</div>') +
@@ -599,7 +600,7 @@ function areaDoItemRelatorio(state, item){
   return '';
 }
 function areaDaMovimentacaoRelatorio(state, mov){
-  return areaDoItemRelatorio(state, findItem(mov.itemId));
+  return mov.itemAreaHistorico || areaDoItemRelatorio(state, findItem(mov.itemId));
 }
 function anosRelatorio(state){
   var atual = new Date().getFullYear();
@@ -644,7 +645,8 @@ function renderRelatorios(state, ui){
   var titulo = NOMES_MES[mesSel-1].toUpperCase() + ' DE ' + anoSel + ' · ' + (areaSel==='todos' ? 'TODAS AS ÁREAS' : areaLabel(areaSel).toUpperCase());
   return '' +
   '<div class="section-title">Relatórios de movimentações</div>' +
-  '<div class="field-hint">Consulte entradas e saídas por área e período.</div>' +
+  '<div class="field-hint">Consulte entradas e saídas por área e período, inclusive arquivadas.</div>' +
+  (!state.historicoCompleto?'<div class="field-hint">'+escHtml(state.historicoErro||'Consultando histórico completo; totais ainda parciais.')+'</div><button class="btn btn-ghost" data-action="recarregar-historico">Recarregar histórico</button>':'') +
   '<div class="report-filters">' +
     '<div class="field"><label>Área</label><select data-field="rel-area">' + areaOptions + '</select></div>' +
     '<div class="field"><label>Mês</label><select data-field="rel-mes">' + mesOptions + '</select></div>' +
@@ -851,16 +853,18 @@ function renderCadastroUsuarios(state, ui){
 }
 function renderCadastroDados(state, ui){
   var meses = prazoArquivoMeses(state);
-  var pendentes = movimentacoesParaArquivar(state).length;
+  var pendentes = state.arquivoResumo ? Number(state.arquivoResumo.pendentes) : null;
   return '' +
     '<div class="section-title" style="font-size:15px">Dados e arquivamento</div>' +
-    '<div style="font-size:12px;color:var(--muted)">Movimentações mais antigas que o prazo abaixo são exportadas para uma planilha CSV e removidas do histórico ativo. Nada é apagado sem antes gerar o arquivo CSV.</div>' +
+    '<div style="font-size:12px;color:var(--muted)">Movimentações antigas são marcadas como arquivadas no banco. Nenhum registro é apagado; histórico e relatórios continuam disponíveis. A exportação CSV é uma cópia adicional.</div>' +
     '<div class="form">' +
       '<div class="field"><label>Arquivar movimentações com mais de (meses)</label><input type="number" min="1" step="1" value="' + meses + '" data-field="arquivo-meses"></div>' +
       '<button class="btn btn-ghost" type="button" data-action="salvar-prazo-arquivo"' + (ui.saving?' disabled':'') + '>Salvar prazo</button>' +
     '</div>' +
-    '<div style="font-size:13px;margin-top:12px">' + pendentes + ' movimentação(ões) já passaram do prazo atual.</div>' +
-    '<button class="btn btn-primary" type="button" data-action="arquivar-antigas"' + ((pendentes && !ui.saving)?'':' disabled') + '>Arquivar ' + pendentes + ' movimentação(ões) agora</button>';
+    '<div style="font-size:13px;margin-top:12px">' + (pendentes===null?'Contagem indisponível; o servidor verificará o prazo.':pendentes+' movimentação(ões) já passaram do prazo atual.') + '</div>' +
+    '<div class="field-hint">'+(state.arquivoResumo?state.arquivoResumo.arquivadas+' arquivada(s) no banco.':'')+' Movimentações reservadas para Excel são ignoradas até a conciliação.</div>' +
+    '<button class="btn btn-primary" type="button" data-action="arquivar-antigas"' + (ui.saving?' disabled':'') + '>Arquivar movimentações antigas agora</button>' +
+    '<button class="btn btn-ghost" type="button" data-action="ver-arquivadas">Consultar movimentações arquivadas</button>';
 }
 function renderCadastroResumo(state, ui){
   var criticos = state.items.filter(function(it){ return statusOf(it)==='critico'; });
@@ -1010,10 +1014,12 @@ var paintDebounced = debounce(paint, 150);
 function refocusPos(sel, pos){ requestAnimationFrame(function(){ var el = document.querySelector(sel); if(el){ el.focus(); try{ el.setSelectionRange(pos,pos); }catch(e){} } }); }
 var paintBuscaDebounced = debounce(function(sel, pos){ paint(); refocusPos(sel, pos); }, 150);
 
+var historicoGeracao=0;
 function switchTab(tab){
   if(['estoque','entrada','saida','historico','relatorios','cadastro'].indexOf(tab)===-1) tab = 'estoque';
   ui.tab = tab;
   paint();
+  if(tab==='historico'||tab==='relatorios')atualizarHistorico();
 }
 function findItem(id){ return state.items.filter(function(i){return i.id===id;})[0]; }
 
@@ -1025,7 +1031,31 @@ function mapItem(row, catsById){
   return { id: row.id, name: row.name, cat: cat ? cat.nome : '', category_id: row.category_id, unit: row.unit, qty: Number(row.qty), min: Number(row.min), criadoPor: row.criado_por, criadoEm: row.criado_em, ajustadoPor: row.ajustado_por, ajustadoEm: row.ajustado_em };
 }
 function mapMovement(row){
-  return { id: row.id, itemId: row.item_id, type: row.type, qty: Number(row.qty), unidade: row.unidade, who: row.who_name, whoId: row.who_id, fornecedor: row.fornecedor, motivo: row.motivo, nota: row.nota, at: row.at, estornado: row.estornado, estornadoPor: row.estornado_por_nome, estornadoEm: row.estornado_em, sincronizadoEm: row.sincronizado_planilha_em };
+  return { id: row.id, itemId: row.item_id, type: row.type, qty: Number(row.qty), unidade: row.unidade, who: row.who_name, whoId: row.who_id, fornecedor: row.fornecedor, motivo: row.motivo, nota: row.nota, at: row.at, estornado: row.estornado, estornadoPor: row.estornado_por_nome, estornadoEm: row.estornado_em, sincronizadoEm: row.sincronizado_planilha_em, arquivadoEm:row.arquivado_em, itemNomeHistorico:row.item_nome_historico, itemAreaHistorico:row.item_area_historico };
+}
+async function buscarHistoricoCompleto(){
+  var rows=[],at=null,id=null;
+  while(true){
+    var r=await sb.rpc('consultar_movimentos',{p_filtro:'todos',p_antes_at:at,p_antes_id:id,p_limite:250});
+    if(r.error)throw r.error;
+    if(!Array.isArray(r.data))throw Error('Resposta de histórico inválida');
+    if(!r.data.length)break;
+    var last=r.data[r.data.length-1];
+    if(!last.at||!last.id||(last.at===at&&last.id===id))throw Error('Paginação do histórico inválida');
+    rows.push(...r.data);at=last.at;id=last.id;
+  }
+  return rows.map(mapMovement);
+}
+async function carregarHistoricoCompleto(){
+  var geracao=++historicoGeracao,user=auth.session&&auth.session.user.id;
+  var rows=await buscarHistoricoCompleto();
+  if(geracao!==historicoGeracao||!auth.session||auth.session.user.id!==user)throw Error('Consulta substituída');
+  state.movements=rows;state.historicoCompleto=true;state.historicoErro='';
+}
+async function atualizarHistorico(){
+  if(state.historicoCompleto)return;
+  try{await carregarHistoricoCompleto()}catch(e){if(e.message!=='Consulta substituída')state.historicoErro='Histórico incompleto: '+traduzErroAcao(e.message)}
+  paint();
 }
 async function carregarTudo(){
   if(!auth.session) throw new Error('Sessão encerrada');
@@ -1046,9 +1076,15 @@ async function carregarTudo(){
   if(itemsRes.error) throw itemsRes.error;
   state.items = itemsRes.data.map(function(row){ return mapItem(row, catsById); });
 
-  var movsRes = await sb.from('movements').select('*').order('at', {ascending:false}).limit(2000);
-  if(movsRes.error) throw movsRes.error;
-  state.movements = movsRes.data.map(mapMovement);
+  state.historicoCompleto=false;state.historicoErro='';
+  // Uma página recente para as telas operacionais; histórico e relatórios
+  // carregam todas as páginas sob demanda, sem o antigo limite silencioso.
+  var movsRes=await sb.rpc('consultar_movimentos',{p_filtro:'ativos',p_limite:250});
+  if(movsRes.error)throw movsRes.error;
+  state.movements=movsRes.data.map(mapMovement);
+  if(ui.tab==='historico'||ui.tab==='relatorios'){
+    try{await carregarHistoricoCompleto()}catch(e){state.historicoErro='Histórico incompleto: '+traduzErroAcao(e.message)}
+  }
 
   var settingsRes = await sb.from('settings').select('*').eq('id', true).single();
   if(!settingsRes.error && settingsRes.data){
@@ -1079,7 +1115,9 @@ async function carregarTudo(){
     }
   }
 
+  state.arquivoResumo=null;
   if(isAdmin()){
+    var resumo=await sb.rpc('resumo_arquivamento');if(!resumo.error)state.arquivoResumo=resumo.data;
     var auditRes = await sb.from('audit_log').select('*').order('em', {ascending:false}).limit(300);
     if(!auditRes.error){ state.auditLog = auditRes.data; }
     var mapaPlanilhaRes = await sb.from('planilha_merenda_mapa').select('*');
@@ -1171,32 +1209,26 @@ async function executarAcao(fn, msgSucesso, msgErroPadrao){
 }
 
 async function arquivarAntigos(){
-  if(!exigirAdmin()) return;
-  var paraArquivar = movimentacoesParaArquivar(state);
-  if(!paraArquivar.length){ toast('Não há movimentações antigas o suficiente para arquivar.'); return; }
-  var hoje = new Date().toISOString().slice(0,10);
-  try{
-    salvarDownloadBrowser('despensa-arquivo-movimentacoes-ate-' + hoje + '.csv', buildMovimentacoesCsv(state, paraArquivar));
-  }catch(e){
-    toast('Não foi possível gerar o arquivo antes de apagar. Arquivamento cancelado — nada foi apagado.');
-    return;
-  }
-  await executarAcao(async function(){
-    var res = await sb.rpc('arquivar_movimentos_antigos');
-    if(res.error) throw res.error;
-  }, 'Movimentações exportadas e arquivadas!');
+  if(!exigirAdmin()||ui.saving)return;
+  var total=0;
+  var ok=await executarAcao(async function(){
+    var r=await sb.rpc('arquivar_movimentos_antigos');
+    if(r.error)throw r.error;
+    total=Number(r.data)||0;
+  },null);
+  if(ok)toast(total+' movimentação(ões) arquivadas no banco. Nenhuma excluída.');
 }
 async function exportarPlanilha(){
-  var hoje = new Date().toISOString().slice(0,10);
-  var mesArquivo = monthKey(new Date().toISOString());
+  if(ui.saving)return;
+  ui.saving=true;paint();
   try{
-    salvarDownloadBrowser('despensa-estoque-' + hoje + '.csv', buildEstoqueCsv(state));
-    salvarDownloadBrowser('despensa-movimentacoes-completo-' + mesArquivo + '.csv', buildMovimentacoesCsv(state));
-  }catch(e){ toast('Não foi possível exportar agora.'); return; }
-  await executarAcao(async function(){
-    var res = await sb.from('settings').update({ ultima_exportacao_em: new Date().toISOString() }).eq('id', true);
-    if(res.error) throw res.error;
-  }, 'Planilhas salvas! Dá pra abrir direto no Excel.');
+    var movs=await buscarHistoricoCompleto();
+    var hoje=new Date().toISOString().slice(0,10);
+    salvarDownloadBrowser('despensa-estoque-'+hoje+'.csv',buildEstoqueCsv(state));
+    salvarDownloadBrowser('despensa-movimentacoes-completo-'+hoje+'.csv',buildMovimentacoesCsv(state,movs));
+    toast('Exportações solicitadas. Confira os arquivos na pasta Downloads.');
+  }catch(e){toast('Exportação não concluída: '+traduzErroAcao(e.message));}
+  finally{ui.saving=false;paint();}
 }
 function gerarListaContagem(){
   try{
@@ -1273,6 +1305,8 @@ async function onClick(e){
   if(action==='set-cadastro-sub'){ ui.cadastroSub = el.getAttribute('data-sub') || 'produtos'; paint(); return; }
   if(action==='ir-arquivar'){ if(!exigirAdmin()) return; ui.cadastroSub = 'dados'; switchTab('cadastro'); return; }
   if(action==='arquivar-antigas'){ arquivarAntigos(); return; }
+  if(action==='ver-arquivadas'){ ui.histFiltro='arquivados';switchTab('historico');return; }
+  if(action==='recarregar-historico'){ state.historicoCompleto=false;atualizarHistorico();return; }
   if(action==='salvar-prazo-arquivo'){
     if(!exigirAdmin()) return;
     var novoMeses = parseInt((document.querySelector('[data-field="arquivo-meses"]')||{}).value, 10);
@@ -1536,6 +1570,7 @@ function onInput(e){
   var field = el.getAttribute && el.getAttribute('data-field');
   if(!field) return;
   if(field==='search'){ ui.search = el.value; paintBuscaDebounced('[data-field="search"]', el.selectionStart); return; }
+  if(field==='hist-filtro'){ ui.histFiltro=el.value;paint();return; }
   if(field==='hist-search'){ ui.histSearch = el.value; paintBuscaDebounced('[data-field="hist-search"]', el.selectionStart); return; }
   if(field==='user-search'){ ui.userSearch = el.value; paintBuscaDebounced('[data-field="user-search"]', el.selectionStart); return; }
   if(field==='rel-area'){ ui.relArea = el.value; paint(); return; }
@@ -1635,6 +1670,7 @@ async function salvarNovaSenha(){
   await entrarComSessao((res.data && res.data.session) || auth.session);
 }
 async function sair(){
+  historicoGeracao++;state.historicoCompleto=false;state.movements=[];state.arquivoResumo=null;
   desligarRealtime();
   await sb.auth.signOut();
   auth.session = null; auth.profile = null; ui.modal = null;
