@@ -36,7 +36,7 @@ const PNG_1X1 = Buffer.from(
   const respostaIA = {
     data: {
       ok: true,
-      nota: { numero: '12345', fornecedor_nome: 'Comercial Milano Brasil Ltda', fornecedor_cnpj: CNPJ, data_emissao: '2026-08-20' },
+      nota: { chave: '33260811222333000144550010000123451123456789', numero: '12345', fornecedor_nome: 'Comercial Milano Brasil Ltda', fornecedor_cnpj: CNPJ, data_emissao: '2026-08-20' },
       avisos: [],
       itens: [
         {
@@ -114,6 +114,7 @@ const PNG_1X1 = Buffer.from(
     check('Conferência: quantidade do item novo já veio calculada (400)', qtdValores.indexOf('400') !== -1);
     check('Conferência: nome sugerido do item novo aparece', /Saco de Lixo 100L/.test(textoTudo));
 
+    page.once('dialog', d=>d.accept());
     await page.locator('#btn-confirmar-lancamento').click();
     await page.waitForSelector('text=Importação concluída', { timeout: 5000 });
 
@@ -139,6 +140,13 @@ const PNG_1X1 = Buffer.from(
     const mapaDet = db.fornecedor_produtos.find((m) => m.cod_prod_nf === 'COD-DET');
     check('Banco: mapeamento já existente continua apontando pro Detergente', !!mapaDet && mapaDet.item_id === seed.ids.itemLimpId);
 
+    const dedup=await page.evaluate(async(nota)=>{
+      const c=window.__DESPENSA_TEST_CLIENT__;
+      const antes=JSON.stringify(c._db.items),n=c._db.movements.length;
+      const r=await c.rpc('importar_nota_fiscal',{p_nota:nota,p_itens:[{item_id:c._db.items[0].id,quantidade_total:99,quantidade_nf:1,unidade:c._db.items[0].unit}]});
+      return r.data?.duplicada===true&&JSON.stringify(c._db.items)===antes&&c._db.movements.length===n;
+    },respostaIA.data.nota);
+    check('Repetição da NF não altera estoque nem histórico',dedup);
     await page.close();
   }
 

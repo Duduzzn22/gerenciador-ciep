@@ -39,6 +39,7 @@
       audit_log: clone(seed.audit_log) || [],
       settings: clone(seed.settings) || { id: true, school_name: 'Cozinha da escola', arquivo_meses: 12, ultima_exportacao_em: null },
       fornecedor_produtos: clone(seed.fornecedor_produtos) || [],
+      notas_fiscais_importadas: clone(seed.notas_fiscais_importadas) || [],
       planilha_merenda_mapa: clone(seed.planilha_merenda_mapa) || [],
     };
     var session = null;
@@ -143,7 +144,7 @@
       if (table === 'items') return rows.filter(function (i) { return podeVerArea(categoriaArea(i.category_id)); });
       if (table === 'movements') return rows.filter(function (m) { return podeVerArea(itemArea(m.item_id)); });
       if (table === 'audit_log') return isAdmin() ? rows : [];
-      if (table === 'fornecedor_produtos') return isAdmin() ? rows : [];
+      if (table === 'fornecedor_produtos' || table === 'notas_fiscais_importadas') return isAdmin() ? rows : [];
       if (table === 'planilha_merenda_mapa') return isAdmin() ? rows : [];
       return rows;
     }
@@ -383,6 +384,45 @@
       fireRealtime('items'); fireRealtime('movements');
       return { data: clone(mov), error: null };
     }
+    function rpcImportarNota(args){
+      if(!isAdmin())return {data:null,error:err('Somente administrador aprovado pode importar nota fiscal')};
+      var n=args.p_nota||{}, linhas=args.p_itens, chave=String(n.chave||'').replace(/[ .-]/g,'');
+      if(!/^\d{44}$/.test(chave))return {data:null,error:err('Chave fiscal inválida')};
+      var soma=0,peso=2;for(var i=42;i>=0;i--){soma+=Number(chave[i])*peso;peso=peso===9?2:peso+1}
+      var dv=11-soma%11;if(dv>=10)dv=0;
+      if(dv!==Number(chave[43])||String(n.fornecedor_cnpj)!==chave.slice(6,20)||String(n.numero).padStart(9,'0')!==chave.slice(25,34))return {data:null,error:err('Identificação fiscal inválida')};
+      var existente=db.notas_fiscais_importadas.find(function(x){return x.chave===chave||x.chave.slice(6,34)===chave.slice(6,34)});
+      if(existente)return {data:{duplicada:true,nota_id:existente.id,chave:existente.chave,itens:clone(existente.resultado)},error:null};
+      if(!Array.isArray(linhas)||!linhas.length||linhas.length>500)return {data:null,error:err('Itens inválidos')};
+      var antes=clone(db),resultado=[],codigos=[];
+      try{
+        linhas.forEach(function(l){
+          var qtd=Number(l.quantidade_total),qtdNF=Number(l.quantidade_nf);
+          if(!Number.isFinite(qtd)||qtd<=0||!Number.isFinite(qtdNF)||qtdNF<=0||!l.unidade)throw Error('Quantidade ou unidade inválida');
+          if(l.cod_prod&&codigos.includes(l.cod_prod))throw Error('Código repetido');
+          if(l.cod_prod)codigos.push(l.cod_prod);
+          var item=db.items.find(function(i){return i.id===l.item_id});
+          if(l.item_id&&!item)throw Error('Produto vinculado não encontrado');
+          if(!item){
+            if(!l.nome||!db.categories.some(function(c){return c.id===l.category_id})||!Number.isFinite(Number(l.minimo))||Number(l.minimo)<0)throw Error('Cadastro inválido');
+            if(db.items.some(function(i){return i.category_id===l.category_id&&i.name.trim().toLowerCase()===l.nome.trim().toLowerCase()}))throw Error('Produto já cadastrado');
+            item={id:uid(),name:l.nome.trim(),category_id:l.category_id,unit:l.unidade,qty:0,min:Number(l.minimo),criado_por:myProfile().name,criado_em:nowIso()};
+            db.items.push(item);db.audit_log.push({id:uid(),tipo:'produto',descricao:'Produto cadastrado via NF: '+item.name,actor_id:session.user.id,em:nowIso()});
+          }
+          var r=rpcRegistrarMovimento({p_item_id:item.id,p_tipo:'entrada',p_qty:qtd,p_unidade:l.unidade,p_fornecedor:n.fornecedor_nome,p_nota:'NF-e chave '+chave});
+          if(r.error)throw Error(r.error.message);
+          if(l.cod_prod){
+            var mapa=db.fornecedor_produtos.find(function(x){return x.fornecedor_cnpj===n.fornecedor_cnpj&&x.cod_prod_nf===l.cod_prod});
+            if(!mapa){mapa={id:uid(),fornecedor_cnpj:n.fornecedor_cnpj,cod_prod_nf:l.cod_prod};db.fornecedor_produtos.push(mapa)}
+            Object.assign(mapa,{fornecedor_nome:n.fornecedor_nome,item_id:item.id,item_nome:item.name,descricao_nf:l.descricao_nf,unidade_nf:l.unidade_nf,unidades_por_embalagem:qtd/qtdNF});
+          }
+          resultado.push({item_id:item.id,movimento_id:r.data.id,nome:item.name,quantidade:qtd,unidade:item.unit,cod_prod:l.cod_prod});
+        });
+        var nota={id:uid(),chave:chave,resultado:resultado};db.notas_fiscais_importadas.push(nota);
+        db.audit_log.push({id:uid(),tipo:'produto',descricao:'NF importada: '+chave,actor_id:session.user.id,em:nowIso()});
+        return {data:{duplicada:false,nota_id:nota.id,chave:chave,itens:clone(resultado)},error:null};
+      }catch(e){Object.keys(antes).forEach(function(k){db[k]=antes[k]});return {data:null,error:err(e.message)}}
+    }
     function rpcEstornarMovimento(args) {
       if (!session) return { data: null, error: err('não autenticado') };
       var mov = db.movements.filter(function (m) { return m.id === args.p_mov_id; })[0];
@@ -438,7 +478,8 @@
       rpc: function (name, args) {
         args = args || {};
         var res;
-        if (name === 'registrar_movimento') res = rpcRegistrarMovimento(args);
+        if (name === 'importar_nota_fiscal') res = rpcImportarNota(args);
+        else if (name === 'registrar_movimento') res = rpcRegistrarMovimento(args);
         else if (name === 'estornar_movimento') res = rpcEstornarMovimento(args);
         else if (name === 'arquivar_movimentos_antigos') res = rpcArquivarMovimentosAntigos();
         else if (name === 'marcar_movimentos_sincronizados') res = rpcMarcarMovimentosSincronizados(args);
