@@ -354,7 +354,7 @@ var auth = { session:null, profile:null, screen:'entrar', loading:true, error:''
 // PASSWORD_RECOVERY do Supabase disparar antes de mount() se inscrever
 // pra escutá-lo.
 var vindoDeRecuperacaoSenha = /type=recovery/.test(window.location.hash) || /type=recovery/.test(window.location.search);
-var state = { schoolName:'Cozinha da escola', items:[], movements:[], categorias:[], unidades:[], profiles:[], auditLog:[], planilhaMapa:[], arquivoMeses:12, ultimaExportacaoEm:null, arquivoResumo:null, historicoCompleto:false, historicoErro:'' };
+var state = { schoolName:'Cozinha da escola', items:[], movements:[], categorias:[], unidades:[], profiles:[], auditLog:[], auditMais:false, auditErro:'', planilhaMapa:[], arquivoMeses:12, ultimaExportacaoEm:null, arquivoResumo:null, historicoCompleto:false, historicoErro:'' };
 var ui = { tab:'estoque', search:'', userSearch:'', categoryFilter:'todas', grupoFilter:'todos', showLowOnly:false, modal:null, cadastroSub:'produtos',
   formItemId:'', formQty:1, formUnidade:'', formFornecedor:'', formMotivo:REASONS_SAIDA[0], formNota:'', histSearch:'', histFiltro:'ativos',
   relArea:'todos', relMes:(new Date().getMonth()+1), relAno:(new Date().getFullYear()), saving:false };
@@ -906,19 +906,26 @@ function renderCadastroResumo(state, ui){
     (pessoasHtml ? '' : '<div class="empty-note">Ninguém registrou entrada/saída ainda.</div>');
 }
 function renderCadastroAuditoria(state, ui){
-  var log = (state.auditLog || []).slice().reverse().slice(0, 100);
-  var rows = log.map(function(a){
-    var d = new Date(a.em);
-    var quando = isNaN(d.getTime()) ? '' : d.toLocaleString('pt-BR');
-    return '<div class="cad-row categoria-row" style="align-items:flex-start;flex-direction:column;gap:2px">' +
-      '<span style="font-size:13px">' + escHtml(a.descricao) + '</span><small style="color:var(--muted)">' + escHtml(quando) + '</small>' +
-    '</div>';
+  var log=state.auditLog||[];
+  function valor(v){return v===undefined?'—':(v===null?'nulo':(typeof v==='object'?JSON.stringify(v):String(v)))}
+  var rows=log.map(function(a){
+    var antes=a.antes||{},depois=a.depois||{},keys=Array.from(new Set(Object.keys(antes).concat(Object.keys(depois))));
+    var campos=keys.filter(function(k){return JSON.stringify(antes[k])!==JSON.stringify(depois[k])});
+    var detalhes=campos.map(function(k){return '<div style="overflow-wrap:anywhere"><b>'+escHtml(k)+'</b>: '+escHtml(valor(antes[k]))+' → '+escHtml(valor(depois[k]))+'</div>'}).join('');
+    var origem=a.origem==='gatilho_servidor'?'Registro do banco':a.origem==='resumo_servidor'?'Resumo do servidor':'Legado · texto não verificável';
+    var ator=a.actor_nome||(a.actor_contexto==='servico'?'Serviço de integração':a.actor_contexto==='sistema_banco'?'Sistema/banco':a.actor_uuid||'Identidade histórica indisponível');
+    return '<div class="cad-row categoria-row" style="align-items:flex-start;flex-direction:column;gap:4px;overflow-wrap:anywhere">'+
+      '<span style="font-size:13px">'+escHtml(a.descricao)+'</span><small style="color:var(--muted)">'+escHtml(new Date(a.em).toLocaleString('pt-BR'))+' · '+escHtml(origem)+'</small>'+
+      '<small>'+escHtml(ator)+(a.actor_uuid?' · '+escHtml(a.actor_uuid):'')+'</small>'+
+      (a.tabela?'<small>'+escHtml(a.tabela+' · '+a.operacao+' · '+(a.registro_id||''))+'</small>':'')+
+      (detalhes?'<details style="width:100%;font-size:12px"><summary>Valores anteriores e novos</summary>'+detalhes+'</details>':'')+'</div>';
   }).join('');
-  return '' +
-    '<div class="section-title" style="font-size:15px">Auditoria</div>' +
-    '<div style="font-size:12px;color:var(--muted)">Cada linha é gravada com a autoria confirmada pelo login de quem fez a ação (não é possível registrar em nome de outra pessoa).</div>' +
-    '<div class="profile-list">' + rows + '</div>' +
-    (log.length ? '' : '<div class="empty-note">Nenhuma ação registrada ainda.</div>');
+  return '<div class="section-title" style="font-size:15px">Auditoria</div>'+
+    '<div class="field-hint">Registros novos são gerados pelo banco. Histórico legado não comprova o conteúdo das alterações.</div>'+
+    (state.auditErro?'<div class="field-hint">'+escHtml(state.auditErro)+'</div>':'')+
+    '<div class="profile-list">'+rows+'</div>'+
+    (log.length?'':'<div class="empty-note">Nenhuma ação carregada.</div>')+
+    (state.auditMais?'<button class="btn btn-ghost" data-action="mais-auditoria" type="button">Carregar registros anteriores</button>':'');
 }
 function renderCadastro(state, ui){
   var sub = ui.cadastroSub || 'produtos';
@@ -1057,6 +1064,19 @@ async function atualizarHistorico(){
   try{await carregarHistoricoCompleto()}catch(e){if(e.message!=='Consulta substituída')state.historicoErro='Histórico incompleto: '+traduzErroAcao(e.message)}
   paint();
 }
+var auditoriaGeracao=0;
+async function carregarAuditoria(mais){
+  if(!isAdmin())return;
+  var geracao=++auditoriaGeracao,user=auth.session.user.id;
+  var ultimo=mais&&state.auditLog.length?state.auditLog[state.auditLog.length-1]:null;
+  try{
+    var r=await sb.rpc('consultar_auditoria',{p_antes_em:ultimo?ultimo.em:null,p_antes_id:ultimo?ultimo.id:null,p_limite:100});
+    if(r.error)throw r.error;
+    if(geracao!==auditoriaGeracao||!auth.session||auth.session.user.id!==user||!isAdmin())return;
+    if(!Array.isArray(r.data))throw Error('Resposta de auditoria inválida');
+    state.auditLog=(mais?state.auditLog:[]).concat(r.data);state.auditMais=r.data.length>0;state.auditErro='';
+  }catch(e){if(geracao===auditoriaGeracao){state.auditErro='Não foi possível consultar auditoria: '+traduzErroAcao(e.message);}}
+}
 async function carregarTudo(){
   if(!auth.session) throw new Error('Sessão encerrada');
   var atual=await carregarPerfil(auth.session.user.id);
@@ -1076,6 +1096,7 @@ async function carregarTudo(){
   if(itemsRes.error) throw itemsRes.error;
   state.items = itemsRes.data.map(function(row){ return mapItem(row, catsById); });
 
+  auditoriaGeracao++;state.auditLog=[];state.auditMais=false;state.auditErro='';
   historicoGeracao++;state.historicoCompleto=false;state.historicoErro='';
   // Uma página recente para as telas operacionais; histórico e relatórios
   // carregam todas as páginas sob demanda, sem o antigo limite silencioso.
@@ -1118,12 +1139,11 @@ async function carregarTudo(){
   state.arquivoResumo=null;
   if(isAdmin()){
     var resumo=await sb.rpc('resumo_arquivamento');if(!resumo.error)state.arquivoResumo=resumo.data;
-    var auditRes = await sb.from('audit_log').select('*').order('em', {ascending:false}).limit(300);
-    if(!auditRes.error){ state.auditLog = auditRes.data; }
+    if(ui.tab==='cadastro'&&ui.cadastroSub==='auditoria') await carregarAuditoria(false);
     var mapaPlanilhaRes = await sb.from('planilha_merenda_mapa').select('*');
     if(!mapaPlanilhaRes.error){ state.planilhaMapa = mapaPlanilhaRes.data; }
   } else {
-    state.auditLog = [];
+    state.auditLog = [];state.auditMais=false;state.auditErro='';
     state.planilhaMapa = [];
   }
 }
@@ -1244,9 +1264,6 @@ async function compartilharListaCompras(){
   try{ await navigator.clipboard.writeText(texto); toast('Lista copiada! Cole no WhatsApp ou onde quiser enviar.'); }
   catch(e){ toast('Não foi possível compartilhar automaticamente. Use Exportar para salvar uma cópia.'); }
 }
-async function registrarAuditoria(tipo, descricao){
-  try{ await sb.from('audit_log').insert({ tipo: tipo, descricao: descricao, actor_id: auth.session.user.id }); }catch(e){}
-}
 async function executarRemoverPerfil(pid){
   await executarAcao(async function(){
     var res = await sb.from('profiles').delete().eq('id', pid);
@@ -1261,7 +1278,6 @@ async function executarSalvarEdicaoPerfil(id, dados){
     var res = await sb.from('profiles').update(patch).eq('id', id);
     if(res.error) throw res.error;
     var detalhe = dados._detalhe || '';
-    await registrarAuditoria('perfil', quemAtual() + ' editou "' + dados.name + '"' + detalhe + '.');
   }, 'Pessoa atualizada!');
   ui.modal = null; paint();
 }
@@ -1269,7 +1285,6 @@ async function executarSalvarNovoItem(name, catNome, catObj, unit, qty, min){
   await executarAcao(async function(){
     var res = await sb.from('items').insert({ name: name, category_id: catObj.id, unit: unit, qty: qty, min: min, criado_por: quemAtual() });
     if(res.error) throw res.error;
-    await registrarAuditoria('produto', quemAtual() + ' cadastrou o produto "' + name + '" em ' + catNome + '.');
   }, 'Produto cadastrado!');
   ui.modal = null; ui.grupoFilter = 'todos'; ui.categoryFilter = catNome; switchTab('estoque');
 }
@@ -1304,7 +1319,8 @@ async function onClick(e){
   if(action==='toggle-low'){ ui.showLowOnly = !ui.showLowOnly; paint(); return; }
   if(action==='ver-baixo-estoque'){ ui.showLowOnly = true; ui.categoryFilter = 'todas'; ui.grupoFilter='todos'; switchTab('estoque'); return; }
   if(action==='close-modal'){ ui.modal = null; paint(); return; }
-  if(action==='set-cadastro-sub'){ ui.cadastroSub = el.getAttribute('data-sub') || 'produtos'; paint(); return; }
+  if(action==='set-cadastro-sub'){ ui.cadastroSub = el.getAttribute('data-sub') || 'produtos'; if(ui.cadastroSub==='auditoria')await carregarAuditoria(false);paint(); return; }
+  if(action==='mais-auditoria'){await carregarAuditoria(true);paint();return;}
   if(action==='ir-arquivar'){ if(!exigirAdmin()) return; ui.cadastroSub = 'dados'; switchTab('cadastro'); return; }
   if(action==='arquivar-antigas'){ arquivarAntigos(); return; }
   if(action==='ver-arquivadas'){ ui.histFiltro='arquivados';switchTab('historico');return; }
@@ -1316,7 +1332,6 @@ async function onClick(e){
     executarAcao(async function(){
       var res = await sb.from('settings').update({ arquivo_meses: novoMeses }).eq('id', true);
       if(res.error) throw res.error;
-      await registrarAuditoria('config', quemAtual() + ' alterou o prazo de arquivamento para ' + novoMeses + ' meses.');
     }, 'Prazo de arquivamento atualizado!');
     return;
   }
@@ -1331,7 +1346,6 @@ async function onClick(e){
     executarAcao(async function(){
       var res = await sb.from('categories').update({ area: novaAreaCat }).eq('id', catId);
       if(res.error) throw res.error;
-      await registrarAuditoria('categoria', quemAtual() + ' definiu a área de "' + (catAlvo?catAlvo.nome:'') + '" como ' + areaLabel(novaAreaCat) + '.');
     }, 'Área da categoria salva!');
     return;
   }
@@ -1356,7 +1370,6 @@ async function onClick(e){
     executarAcao(async function(){
       var res = await sb.from('categories').insert({ nome: novaCat, area: novaArea });
       if(res.error) throw res.error;
-      await registrarAuditoria('categoria', quemAtual() + ' criou a categoria "' + novaCat + '" (' + areaLabel(novaArea) + ').');
     }, 'Categoria adicionada!');
     return;
   }
@@ -1369,7 +1382,6 @@ async function onClick(e){
     executarAcao(async function(){
       var res = await sb.from('categories').delete().eq('id', catId2);
       if(res.error) throw res.error;
-      await registrarAuditoria('categoria', quemAtual() + ' removeu a categoria "' + catRem + '".');
     }, 'Categoria removida.');
     if(ui.categoryFilter===catRem) ui.categoryFilter = 'todas';
     return;
@@ -1383,7 +1395,6 @@ async function onClick(e){
     executarAcao(async function(){
       var res = await sb.from('units').insert({ nome: novaUn });
       if(res.error) throw res.error;
-      await registrarAuditoria('unidade', quemAtual() + ' criou a unidade "' + novaUn + '".');
     }, 'Unidade adicionada!');
     return;
   }
@@ -1396,7 +1407,6 @@ async function onClick(e){
     executarAcao(async function(){
       var res = await sb.from('units').delete().eq('id', unId);
       if(res.error) throw res.error;
-      await registrarAuditoria('unidade', quemAtual() + ' removeu a unidade "' + unRem + '".');
     }, 'Unidade removida.');
     return;
   }
@@ -1419,14 +1429,12 @@ async function onClick(e){
       if(totalAdminsRem<=1){ toast('Não é possível remover o único administrador.'); return; }
     }
     if(pidRem === auth.session.user.id){ ui.modal = { type:'confirmar-perfil', acao:'remover', id:pidRem, name:alvoRem.name }; paint(); return; }
-    registrarAuditoria('perfil', quemAtual() + ' removeu a pessoa "' + alvoRem.name + '".');
     executarRemoverPerfil(pidRem);
     return;
   }
   if(action==='confirmar-remover-proprio'){
     if(!exigirAdmin()) return;
     if(!ui.modal || ui.modal.type!=='confirmar-perfil') return;
-    registrarAuditoria('perfil', quemAtual() + ' removeu a própria conta.');
     executarRemoverPerfil(ui.modal.id);
     return;
   }
@@ -1503,9 +1511,6 @@ async function onClick(e){
     executarAcao(async function(){
       var res = await sb.from('items').update(patch).eq('id', idAj);
       if(res.error) throw res.error;
-      if(partesAj.length && itAj){
-        await registrarAuditoria('ajuste', quemAtual() + ' corrigiu "' + itAj.name + '" — ' + partesAj.join('; ') + '.');
-      }
       if(generoField){
         if(novoGenero){
           var upMapaRes = await sb.from('planilha_merenda_mapa').upsert({ item_id: idAj, genero_planilha: novoGenero, atualizado_por: quemAtual(), atualizado_em: new Date().toISOString() }, { onConflict: 'item_id' });
@@ -1526,7 +1531,6 @@ async function onClick(e){
     executarAcao(async function(){
       var res = await sb.from('items').delete().eq('id', idRemIt);
       if(res.error) throw res.error;
-      if(itRemIt) await registrarAuditoria('produto', quemAtual() + ' removeu o produto "' + itRemIt.name + '" (' + itRemIt.cat + ').');
     }, 'Item removido.');
     ui.modal = null; paint();
     return;

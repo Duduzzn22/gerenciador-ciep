@@ -51,3 +51,10 @@ on conflict (nome) do nothing;
 alter table public.audit_log drop constraint if exists audit_log_tipo_check;
 alter table public.audit_log add constraint audit_log_tipo_check
   check (tipo in ('perfil','categoria','unidade','config','arquivamento','produto','ajuste'));
+-- Etapa 07: em instalação nova, units pode ser criada após schema.sql.
+do $$ begin
+ if to_regprocedure('despensa_privado.auditar_linha()') is not null then
+  execute 'drop trigger if exists auditoria_servidor on public.units';
+  execute 'create trigger auditoria_servidor after insert or update or delete on public.units for each row execute function despensa_privado.auditar_linha()';
+ end if;
+end $$;

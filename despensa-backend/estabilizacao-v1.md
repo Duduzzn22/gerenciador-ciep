@@ -55,8 +55,8 @@ Arquivamento lógico: a RPC marca arquivado_em e arquivado_por sem apagar regist
 |---|---|---|
 | 01–05 | Estoque mensal, Excel, saldo/estorno, aprovação, NF | Implementadas; homologação pendente |
 | 06 | Arquivamento seguro | Implementada; homologação pendente |
-| 07 | Auditoria no servidor | Próxima |
-| 08 | Modularização HTML/CSS/JS | Pendente |
+| 07 | Auditoria no servidor | Implementada; homologação pendente |
+| 08 | Modularização HTML/CSS/JS | Próxima |
 | 09 | Unificação da publicação | Pendente |
 | 10 | GitHub Actions e testes automatizados | Pendente |
 | 11 | PWA instalável para Windows | Pendente |
@@ -65,3 +65,11 @@ Arquivamento lógico: a RPC marca arquivado_em e arquivado_por sem apagar regist
 | 14 | Homologação final e instalação na escola | Pendente |
 
 Decisão aprovada: manter aplicação web, Supabase, Netlify e GitHub; distribuir como PWA instalada no Windows após as implementações, com instalação via navegador compatível e instruções/atalho de distribuição. Preparar na etapa 11 um pacote de distribuição/instalação PWA para Windows, a ser entregue após a homologação na etapa 14. Definir e testar o formato de instalação (instalador/atalho gerenciado com navegador compatível), sem criar backend nativo separado. Priorizar segurança de cache, atualizações versionadas e rollback; gravações somente online até validar fila offline idempotente. Não distribuir em produção antes da homologação final. A integração com BN 360 permanece evolução futura.
+
+## Etapa 07 — auditoria gerada no servidor
+
+Gatilhos AFTER INSERT/UPDATE/DELETE nas tabelas de negócio registram estado anterior/novo, entidade, operação, horário do banco e UUID/nome do usuário autenticado. A trilha é gravada na mesma transação: rollback da operação implica rollback da auditoria. A identidade em UUID não tem FK, preservando-a após exclusão de perfil. Operações sem JWT de usuário são marcadas como serviço ou sistema/banco, não como funcionário fictício. Resumos existentes das RPCs são preservados, identificados como resumos de servidor; logs anteriores à migração permanecem legados, sem garantia retroativa. Não são capturados auth.users, credenciais ou segredos; cargas grandes de notas/lotes são omitidas dos snapshots, mas os lançamentos relacionados são auditados. O navegador não insere, edita, exclui ou trunca audit_log, mesmo com papel admin da aplicação. Consulta paginada e detalhes de valores disponíveis em Cadastro > Auditoria.
+
+**Implantação:** executar após etapas 01–06, com backup e `fix-auditoria-servidor.sql`; em instalação nova, executar fix-unidades-tabela.sql após schema.sql para instalar o trigger de unidades. Republicar index.html de ambas as pastas. Testar `test-auditoria-servidor.sql` e Playwright em homologação. A proteção não é contra o proprietário do banco ou manutenção privilegiada; requer backups e controle de acesso ao Supabase. Não registra tentativas rejeitadas (somente transações confirmadas), não é trilha de login, e aumenta uso de armazenamento. Ajustes manuais continuam permitidos conforme RLS existente, agora com valores reais registrados. Não há migração destrutiva de dados.
+
+Próxima etapa: modularização HTML/CSS/JS.
