@@ -9,7 +9,7 @@
 -- tentando se auto-rebaixar ou se auto-remover pelo próprio sistema).
 
 create or replace function public.proteger_ultimo_admin()
-returns trigger language plpgsql security definer set search_path = '' as $
+returns trigger language plpgsql security definer set search_path = '' as $$
 declare total_admins int;
 begin
  if auth.uid() is not null then
@@ -31,4 +31,4 @@ begin
  if tg_op='DELETE' then return old; end if;
  return new;
 end;
-$;
+$$;

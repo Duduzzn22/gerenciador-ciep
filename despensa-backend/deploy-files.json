@@ -16,6 +16,7 @@
   "js/core/formatacao.js",
   "js/core/interface.js",
   "js/core/permissoes.js",
+  "js/core/pwa.js",
   "js/services/acoes.js",
   "js/services/dados.js",
   "js/services/exportacao.js",
@@ -29,5 +30,6 @@
   "js/views/movimentacoes.js",
   "js/views/navegacao.js",
   "manifest.json",
+  "sw.js",
   "sync-planilha.html"
 ]

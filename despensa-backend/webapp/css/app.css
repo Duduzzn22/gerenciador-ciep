@@ -166,3 +166,10 @@
     .report-metrics{ grid-template-columns:repeat(4, minmax(0, 1fr)); }
     .tab span{ font-size:9px; }
   }
+/* Barra discreta da PWA; não depende do estado da sessão. */
+.pwa-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;background:var(--surface);border-bottom:1px solid var(--line);font-size:12px;color:var(--ink)}
+.pwa-tools[hidden],.pwa-tools [hidden]{display:none!important}
+.pwa-tools button{font:inherit;color:var(--accent-ink);background:var(--accent-soft);border:1px solid var(--line);border-radius:6px;padding:6px 10px;cursor:pointer}
+.pwa-tools button:disabled{opacity:.6;cursor:default}
+#pwa-message{flex-basis:100%;color:var(--muted)}
+.pwa-tools[data-offline="true"]{background:var(--warn-soft);color:var(--warn)}

@@ -22,6 +22,12 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
+<aside id="pwa-tools" class="pwa-tools" aria-label="Aplicativo" hidden>
+  <span id="pwa-connection" role="status" aria-live="polite"></span>
+  <button id="pwa-install" type="button" hidden>Instalar aplicativo</button>
+  <button id="pwa-update" type="button" hidden>Verificar atualização</button>
+  <span id="pwa-message" role="status" aria-live="polite"></span>
+</aside>
 <div id="root"><div class="loading-screen">Carregando...</div></div>
 <div class="toast" id="toast"></div>
 <!-- Scripts clássicos em ordem de dependência; app.js inicia por último. -->
@@ -46,6 +52,7 @@
 <script src="js/services/acoes.js"></script>
 <script src="js/controllers/eventos.js"></script>
 <script src="js/controllers/autenticacao.js"></script>
+<script src="js/core/pwa.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

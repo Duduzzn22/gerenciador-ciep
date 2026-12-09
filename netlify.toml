@@ -5,3 +5,14 @@
 
 [build.environment]
   NODE_VERSION = "22"
+# Revalidar arquivos estáticos para não manter versões antigas no navegador.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Cache-Control = "no-cache"
+    X-Content-Type-Options = "nosniff"
+
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-store"

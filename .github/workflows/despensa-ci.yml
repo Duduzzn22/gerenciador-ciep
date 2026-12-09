@@ -36,6 +36,8 @@ jobs:
           node scripts/build-site.cjs
           node scripts/build-site.cjs --check
           node webapp/tests/test0-modulos.js
+          node scripts/test-pwa.cjs
+          node --check webapp/sw.js
       - name: Verificar sintaxe JavaScript
         run: find webapp/js -type f -name '*.js' -print0 | xargs -0 -n1 node --check
 

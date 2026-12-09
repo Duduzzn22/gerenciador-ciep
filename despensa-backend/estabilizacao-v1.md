@@ -58,9 +58,9 @@ Arquivamento lógico: a RPC marca arquivado_em e arquivado_por sem apagar regist
 | 07 | Auditoria no servidor | Implementada; homologação pendente |
 | 08 | Modularização HTML/CSS/JS | Implementada; homologação pendente |
 | 09 | Unificação da publicação | Implementada; homologação pendente |
-| 10 | GitHub Actions e testes automatizados | Implementação CI; execução a verificar |
-| 11 | PWA instalável para Windows | Próxima após revisão da CI |
-| 12 | UI/UX desktop para cozinha e direção | Pendente |
+| 10 | GitHub Actions e testes automatizados | 3/4 jobs aprovados; PostgreSQL falhou; correção a validar |
+| 11 | PWA instalável para Windows | Implementada; homologação Windows pendente |
+| 12 | UI/UX desktop para cozinha e direção | Próxima; não publicar com CI falhando |
 | 13 | Contingência offline com sincronização segura | Pendente |
 | 14 | Homologação final e instalação na escola | Pendente |
 
@@ -86,4 +86,10 @@ A cópia site-deploy deixou de ser versionada após conferência dos 31 arquivos
 
 Workflow GitHub Actions com quatro jobs separados: build/sintaxe, PostgreSQL descartável com stub Auth e todos os testes SQL, Playwright Chromium com mock e rede externa bloqueada, e testes de lógica Excel com dados sintéticos. Actions fixadas por SHA, token com leitura de conteúdo, sem segredos ou deploy, timeout e cancelamento de execução anterior por ref. O runner SQL cria um banco isolado por teste, exige ID do container CI e agrega falhas sem ignorá-las. O runner de navegador agrega os testes funcionais e retorna erro se algum falhar. Convertido test-ambas.sql em teste com asserts, rollback e captura do erro de acesso esperado. Não configura proteção de branch nem muda a implantação Netlify. Resultados reais devem ser conferidos em Actions; qualquer falha precisa ser corrigida antes de integrar. Testes de migração sobre cópia real, Auth/Realtime hospedados e integrações externas continuam pendentes de homologação.
 
-Próxima etapa 11: PWA instalável para Windows, após revisão dos checks.
+## Etapa 11 — PWA e distribuição Windows
+
+Primeira CI: 3/4 jobs aprovados; PostgreSQL falhou antes dos testes por delimitadores de função incorretos. Corrigidos schema.sql e fix-protecao-admin.sql; nova execução deve confirmar. Não ignorar regressões.
+
+Manifesto com orientação livre, identidade estável, ícones e modo standalone. Barra de instalação quando o navegador disponibiliza o prompt, estado de rede e verificação de atualização. Worker online-only, sem CacheStorage nem fila, fallback genérico de conexão, sem interceptar APIs nem mutações, sem ativação/reload forçado durante operação. Cabeçalhos de revalidação no Netlify. Distribuição assistida Windows (CMD + PowerShell + guia), gerador ZIP e hash, URL oficial a fornecer na homologação; confirmação nativa do Edge, sem privilégios, sem MSI/EXE e sem contornar políticas. Pacote fora do site público. Teste sintético do worker integrado à CI. Não houve instalação real, deploy ou migração do banco. Fechar/reabrir após terminar operações; sem garantia offline até etapa 13. Etapa 14 entrega o ZIP homologado.
+
+Próxima etapa 12: interface desktop, preservando bloqueio de distribuição até aprovação da CI e homologação.

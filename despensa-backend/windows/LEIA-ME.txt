@@ -1,0 +1,20 @@
+DESPENSA DIGITAL — CIEP 296 PRESIDENTE BENES
+Pacote de instalação assistida PWA (Windows 10/11, Microsoft Edge compatível).
+VERSÃO DE DESENVOLVIMENTO — não distribuir antes da etapa 14.
+
+1. Obtenha da direção a URL HTTPS homologada. Não use preview ligado ao banco real.
+2. Extraia todos os arquivos juntos e execute Instalar-Despensa.cmd.
+3. Confira a URL e confirme a abertura no Edge.
+4. No site, clique em Instalar aplicativo se disponível, ou no Edge use
+   menu (...) > Mais ferramentas > Aplicativos > Instalar este site como aplicativo.
+5. Confirme a instalação e escolha atalho de área de trabalho/barra de tarefas.
+6. Abra a Despensa pelo ícone instalado. Verifique o acesso e a área correta.
+7. Para atualizar, termine as operações, feche todas as janelas e reabra.
+8. Para desinstalar: edge://apps > Despensa Digital > desinstalar.
+
+Se a política do computador impedir PowerShell, NÃO a desative. Abra o endereço
+HTTPS oficial diretamente no Edge e faça os passos 4–6.
+O assistente não instala silenciosamente, não pede privilégio administrativo,
+não guarda senhas nem altera políticas. Não é um MSI ou EXE nativo.
+O sistema precisa de conexão para consultar e gravar dados.
+A URL final e a distribuição serão definidas na homologação.

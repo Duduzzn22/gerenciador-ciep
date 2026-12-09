@@ -151,15 +151,15 @@ insert into public.settings (id) values (true);
 -- ----------------------------------------------------------------------------
 
 create or replace function public.is_admin()
-returns boolean language sql stable security definer set search_path = '' as $
+returns boolean language sql stable security definer set search_path = '' as $$
  select exists(select 1 from public.profiles where id=auth.uid() and approved and role='admin');
-$;
+$$;
 comment on function public.is_admin() is 'true se quem está logado agora é administrador.';
 
 create or replace function public.my_area()
-returns text language sql stable security definer set search_path = '' as $
+returns text language sql stable security definer set search_path = '' as $$
  select area from public.profiles where id=auth.uid() and approved;
-$;
+$$;
 comment on function public.my_area() is 'área (cozinha/limpeza/ambas) de quem está logado agora.';
 
 
@@ -175,7 +175,7 @@ comment on function public.my_area() is 'área (cozinha/limpeza/ambas) de quem e
 -- Toda conta nova fica pendente; primeiro administrador provisionado pelo responsável pelo banco.
 
 create or replace function public.handle_new_user()
-returns trigger language plpgsql security definer set search_path = '' as $
+returns trigger language plpgsql security definer set search_path = '' as $$
 declare area_escolhida text;
 begin
  area_escolhida:=coalesce(new.raw_user_meta_data->>'area','cozinha');
@@ -184,7 +184,7 @@ begin
  values(new.id,coalesce(nullif(trim(new.raw_user_meta_data->>'name'),''),split_part(new.email,'@',1),'Novo usuário'),'padrao',area_escolhida,false);
  return new;
 end;
-$;
+$$;
 
 create trigger on_auth_user_created
   after insert on auth.users
@@ -199,7 +199,7 @@ create trigger on_auth_user_created
 -- recusa a operação, não importa por onde ela chegue.
 
 create or replace function public.proteger_ultimo_admin()
-returns trigger language plpgsql security definer set search_path = '' as $
+returns trigger language plpgsql security definer set search_path = '' as $$
 declare total_admins int;
 begin
  if auth.uid() is not null then
@@ -221,7 +221,7 @@ begin
  if tg_op='DELETE' then return old; end if;
  return new;
 end;
-$;
+$$;
 
 create trigger proteger_ultimo_admin_trigger
   before update or delete on public.profiles
