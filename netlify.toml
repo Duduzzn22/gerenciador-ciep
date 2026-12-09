@@ -1,0 +1,7 @@
+[build]
+  base = "despensa-backend"
+  command = "node scripts/build-site.cjs && node scripts/build-site.cjs --check"
+  publish = "site-deploy"
+
+[build.environment]
+  NODE_VERSION = "22"

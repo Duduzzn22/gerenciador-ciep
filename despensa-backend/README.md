@@ -12,8 +12,9 @@ continuidade do projeto, mantido atualizado a cada rodada de mudanças.
 
 - **`webapp/`** — código-fonte do site (versão de desenvolvimento, com
   `mock-supabase.js` e a suíte de testes automatizados em `tests/`).
-- **`site-deploy/`** — versão publicada no Netlify (mesmos arquivos do
-  `webapp/`, sem os arquivos de teste).
+- **`site-deploy/`** — saída gerada localmente para o Netlify; não versionada nem editada manualmente.
+- **`deploy-files.json`** — lista explícita dos arquivos autorizados a publicar.
+- **`scripts/build-site.cjs`** — geração e validação da saída.
 - **`supabase/functions/`** — Edge Functions do Supabase:
   - `ler-nf/` — leitura automática de nota fiscal por foto (IA do Google
     Gemini).
@@ -38,9 +39,25 @@ O ponto de entrada `webapp/index.html` carrega `css/app.css` e arquivos em `js/`
 | `js/controllers/` | Eventos e ciclo de autenticação |
 | `css/app.css` | Estilos existentes |
 
-`site-deploy/` recebe os mesmos arquivos de execução, inclusive as novas subpastas. A unificação da geração da pasta será feita na etapa 09. As três telas auxiliares ainda são independentes. Não publicar a branch de estabilização até homologar.
+`webapp/` é a única fonte editável. As três telas auxiliares ainda são independentes. Não publicar a branch de estabilização até homologar.
 
-Teste rápido (Node, sem rede e sem dependências): `node webapp/tests/test0-modulos.js`, executado a partir de despensa-backend. Depois rodar a suíte Playwright completa. Veja `estabilizacao-v1.md` para migrações e o plano de 14 etapas.
+## Geração e validação da publicação
+
+Requer Node.js 22. Não requer npm install. No terminal, a partir da raiz do repositório:
+
+```sh
+cd despensa-backend
+node scripts/test-build-site.cjs
+node scripts/build-site.cjs
+node scripts/build-site.cjs --check
+node webapp/tests/test0-modulos.js
+```
+
+O build copia somente arquivos listados em deploy-files.json, conserva binários, rejeita caminhos inválidos e links simbólicos, e substitui a saída após conferir conteúdo. Se incluir uma tela ou asset novo, atualize a lista. Não adicionar mocks, testes, credenciais ou fontes internas. O modo --check falha se houver conteúdo divergente ou arquivos extras/ausentes. Não executar builds simultâneos na mesma pasta.
+
+**Deploy manual:** arrastar a pasta gerada site-deploy inteira para o Netlify, nunca webapp e nunca só index.html. **Deploy por Git:** netlify.toml na raiz define base despensa-backend, comando node scripts/build-site.cjs e publish site-deploy. Conferir configurações do projeto Netlify e usar apenas após homologação; não ativamos deploy automático nem modificamos o painel. Revisar branch de produção e previews antes de conectar. Deploy de testes deve usar ambiente Supabase isolado. O frontend ainda contém a configuração pública existente do projeto; não usar previews com dados reais.
+
+Depois rodar a suíte Playwright completa. Veja estabilizacao-v1.md para migrações e o plano de 14 etapas.
 
 ## Segredos e configuração
 

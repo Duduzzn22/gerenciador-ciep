@@ -6,6 +6,7 @@ const path=require('node:path');
 const vm=require('node:vm');
 const root=path.join(__dirname,'..');
 const deploy=path.join(root,'..','site-deploy');
+require('../../scripts/build-site.cjs').verify(path.join(root,'..'));
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 assert.equal(html,fs.readFileSync(path.join(deploy,'index.html'),'utf8'),'HTML de publicação divergente');
 assert.ok(!/<style(?:\s|>)/i.test(html),'CSS inline inesperado');

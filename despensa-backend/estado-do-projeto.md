@@ -1,5 +1,7 @@
 # Despensa Digital — estado do projeto
 
+> Atualização de continuidade (etapa 09): as instruções antigas de publicar HTML individualmente foram substituídas pelo build da pasta inteira. Consulte README.md e estabilizacao-v1.md antes de publicar.
+
 _Atualizado em 24/08/2026. Este arquivo é um resumo de continuidade: se a
 conversa for retomada depois, comece lendo isso._
 

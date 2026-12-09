@@ -57,8 +57,8 @@ Arquivamento lógico: a RPC marca arquivado_em e arquivado_por sem apagar regist
 | 06 | Arquivamento seguro | Implementada; homologação pendente |
 | 07 | Auditoria no servidor | Implementada; homologação pendente |
 | 08 | Modularização HTML/CSS/JS | Implementada; homologação pendente |
-| 09 | Unificação da publicação | Próxima |
-| 10 | GitHub Actions e testes automatizados | Pendente |
+| 09 | Unificação da publicação | Implementada; homologação pendente |
+| 10 | GitHub Actions e testes automatizados | Próxima |
 | 11 | PWA instalável para Windows | Pendente |
 | 12 | UI/UX desktop para cozinha e direção | Pendente |
 | 13 | Contingência offline com sincronização segura | Pendente |
@@ -78,4 +78,8 @@ Separado o index.html monolítico em HTML de entrada, CSS externo e 22 scripts o
 
 **Implantação:** publicar apenas após homologação; manter CSS e todos os JS na mesma versão do HTML. Não copiar só index.html. Testar login/recuperação, papéis e áreas, movimentações, relatórios, auditoria, NF e sincronização. Não foi necessário aplicar SQL nesta etapa.
 
-Próxima etapa 09: unificação dos arquivos de publicação.
+## Etapa 09 — fonte única e geração de distribuição
+
+A cópia site-deploy deixou de ser versionada após conferência dos 31 arquivos com webapp. O build Node.js sem dependências gera a pasta a partir de deploy-files.json, com cópia binária, validação de conteúdo, exclusão de arquivos obsoletos e proteção da versão anterior quando faltam fontes. Não copiar a pasta webapp inteira para publicação. Atualizar o manifesto sempre que adicionar assets públicos. netlify.toml na raiz configura o build para deploy conectado por Git, sem conectar ou publicar o projeto. Para publicação manual, gerar e enviar a pasta site-deploy inteira. O teste test-build-site.cjs utiliza uma pasta temporária isolada; não modifica o site real. O teste test0-modulos.js requer build prévio. Não iniciar builds concorrentes na mesma pasta. Nenhuma alteração no banco, no conteúdo de execução ou no painel do Netlify. A homologação deve usar backend isolado, pois a configuração pública existente permanece no código.
+
+Próxima etapa 10: GitHub Actions e testes automatizados (sem deploy de produção).
