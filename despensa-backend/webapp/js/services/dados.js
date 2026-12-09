@@ -67,7 +67,7 @@ async function carregarTudo(){
   if(itemsRes.error) throw itemsRes.error;
   if(!auth.session||auth.session.user.id!==usuarioConsulta)throw Error('Sessão alterada');
   state.items = itemsRes.data.map(function(row){ return mapItem(row, catsById); });
-  state.estoqueUsuario=usuarioConsulta;state.estoqueAtualizadoEm=new Date().toISOString();
+  state.estoqueUsuario=usuarioConsulta;state.estoqueAtualizadoEm=new Date().toISOString();state.estoqueDesatualizado=false;
 
   auditoriaGeracao++;state.auditLog=[];state.auditMais=false;state.auditErro='';
   historicoGeracao++;state.historicoCompleto=false;state.historicoErro='';

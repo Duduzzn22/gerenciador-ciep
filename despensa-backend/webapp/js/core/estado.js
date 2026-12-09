@@ -11,7 +11,7 @@ var auth = { session:null, profile:null, screen:'entrar', loading:true, error:''
 // PASSWORD_RECOVERY do Supabase disparar antes de mount() se inscrever
 // pra escutá-lo.
 var vindoDeRecuperacaoSenha = /type=recovery/.test(window.location.hash) || /type=recovery/.test(window.location.search);
-var state = { schoolName:'Cozinha da escola', items:[], movements:[], categorias:[], unidades:[], profiles:[], auditLog:[], auditMais:false, auditErro:'', planilhaMapa:[], arquivoMeses:12, ultimaExportacaoEm:null, arquivoResumo:null, historicoCompleto:false, historicoErro:'', estoqueAtualizadoEm:null, estoqueUsuario:null };
+var state = { schoolName:'Cozinha da escola', items:[], movements:[], categorias:[], unidades:[], profiles:[], auditLog:[], auditMais:false, auditErro:'', planilhaMapa:[], arquivoMeses:12, ultimaExportacaoEm:null, arquivoResumo:null, historicoCompleto:false, historicoErro:'', estoqueAtualizadoEm:null, estoqueUsuario:null, estoqueDesatualizado:true };
 var ui = { tab:'estoque', search:'', userSearch:'', categoryFilter:'todas', grupoFilter:'todos', showLowOnly:false, stockStatus:'todos', modal:null, cadastroSub:'produtos',
   formItemId:'', formQty:1, formUnidade:'', formFornecedor:'', formMotivo:REASONS_SAIDA[0], formNota:'', histSearch:'', histFiltro:'ativos',
   relArea:'todos', relMes:(new Date().getMonth()+1), relAno:(new Date().getFullYear()), saving:false };

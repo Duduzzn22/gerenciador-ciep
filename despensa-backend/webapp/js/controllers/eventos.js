@@ -270,7 +270,7 @@ async function onClick(e){
     var qtyMov = parseFloat(ui.formQty);
     if(ui.saving) return;
     if(!Number.isFinite(qtyMov) || qtyMov<=0){ toast('Informe uma quantidade maior que zero.'); return; }
-    if(!redeOffline() && kind==='saida' && qtyMov>item.qty){ toast('Estoque insuficiente. Saldo disponível: '+fmtQty(item.qty)+' '+item.unit+'.'); return; }
+    if(!redeOffline() && !state.estoqueDesatualizado && kind==='saida' && qtyMov>item.qty){ toast('Estoque insuficiente. Saldo disponível: '+fmtQty(item.qty)+' '+item.unit+'.'); return; }
     var unidade = item.unit;
     var fornecedor = (ui.formFornecedor||'').trim();
     if(kind==='entrada' && !fornecedor){ toast('Informe o fornecedor para registrar a entrada.'); return; }

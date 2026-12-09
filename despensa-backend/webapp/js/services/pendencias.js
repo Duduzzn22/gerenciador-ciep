@@ -25,15 +25,15 @@ function limparFormMovimento(){ui.formItemId='';ui.formQty=1;ui.formUnidade='';u
 function renderPendencias(){
  var offline=redeOffline(),rows;
  try{rows=listarPendencias()}catch(e){return '<section class="queue-panel"><b>Armazenamento de pendências indisponível.</b> Não registre novas movimentações. Procure a direção.</section>'}
- var stale=offline||!state.estoqueAtualizadoEm;
+ var stale=offline||state.estoqueDesatualizado||!state.estoqueAtualizadoEm;
  if(!rows.length&&!stale)return '';
  var time=state.estoqueAtualizadoEm?new Date(state.estoqueAtualizadoEm).toLocaleString('pt-BR'):'não consultado';
  var html='<section class="queue-panel" aria-label="Pendências de movimentação"><h2>'+(offline?'Sem internet — modo de contingência':'Movimentações pendentes')+'</h2>'+
   '<p>Última consulta do estoque: '+escHtml(time)+'. '+(stale?'Os saldos podem estar desatualizados. ':'')+'Pendências não alteram o saldo até confirmação do servidor. Não registre novamente a mesma movimentação.</p>';
  if(rows.length)html+='<b>'+rows.length+' pendência(s) neste computador · sua conta</b>';
  rows.forEach(function(p){
-  var it=findItem(p.p_item_id);
-  html+='<div class="queue-row"><div><b>'+escHtml(p.p_tipo==='entrada'?'Receber':'Usar')+' · '+escHtml(it?it.name:'Produto indisponível')+'</b><span>'+escHtml(fmtQty(Number(p.p_qty))+' '+p.p_unidade+' · '+p.p_competencia)+'</span><small>'+escHtml(p.local_status==='enviado'?'Confirmação não recebida; reenvio seguro':'Ainda não enviada')+'</small></div><div class="queue-actions"><button type="button" class="btn btn-primary" data-action="enviar-pendencia" data-id="'+escHtml(p.p_operacao_id)+'"'+(offline||ui.saving?' disabled':'')+'>Conferir e enviar</button><button type="button" class="btn btn-ghost" data-action="cancelar-pendencia" data-id="'+escHtml(p.p_operacao_id)+'"'+(offline||ui.saving?' disabled':'')+'>Cancelar com segurança</button></div></div>';
+  var it=state.estoqueUsuario===donoPendencias()?findItem(p.p_item_id):null;
+  html+='<div class="queue-row"><div><b>'+escHtml(p.p_tipo==='entrada'?'Receber':'Usar')+' · '+escHtml(it?it.name:'Produto indisponível')+'</b><span>'+escHtml(fmtQty(Number(p.p_qty))+' '+p.p_unidade+' · '+p.p_competencia)+'</span><small>'+escHtml(p.local_status==='enviado'?'Confirmação não recebida; reenvio seguro':'Ainda não enviada')+'</small><small>'+escHtml(p.p_tipo==='entrada'?'Fornecedor: '+p.p_fornecedor:'Motivo: '+p.p_motivo)+(p.p_nota?' · '+escHtml(p.p_nota):'')+'</small></div><div class="queue-actions"><button type="button" class="btn btn-primary" data-action="enviar-pendencia" data-id="'+escHtml(p.p_operacao_id)+'"'+(offline||ui.saving?' disabled':'')+'>Conferir e enviar</button><button type="button" class="btn btn-ghost" data-action="cancelar-pendencia" data-id="'+escHtml(p.p_operacao_id)+'"'+(offline||ui.saving?' disabled':'')+'>Cancelar com segurança</button></div></div>';
  });
  if(!offline)html+='<button type="button" class="btn btn-ghost" data-action="atualizar-estoque"'+(ui.saving?' disabled':'')+'>Atualizar estoque</button>';
  return html+'</section>';
@@ -51,11 +51,11 @@ async function confirmarPendencia(p,cancelar){
   if(!recibo||recibo.operacao_id!==p.p_operacao_id||!['aplicado','cancelado'].includes(recibo.status)||(recibo.status==='aplicado'&&!recibo.movimento_id))throw Error('Recibo inválido');
   confirmado=true;localStorage.removeItem(chavePendencia(p));
   if(donoPendencias()===p.p_actor_id){
-   toast(recibo.status==='aplicado'?'Movimentação confirmada no estoque.':'Pendência cancelada sem movimentar estoque.');
-   try{await carregarTudo()}catch(e){toast('Recibo confirmado. Atualize o estoque; não repita o lançamento.')}
+   toast(recibo.status==='aplicado'?(cancelar?'A movimentação já estava registrada; não foi cancelada.':'Movimentação confirmada no estoque.'):'Pendência cancelada sem movimentar estoque.');
+   try{await carregarTudo()}catch(e){state.estoqueDesatualizado=true;toast('Recibo confirmado. Atualize o estoque; não repita o lançamento.')}
   }
  }catch(e){
-  if(donoPendencias()===p.p_actor_id)toast(confirmado?'Recibo confirmado; pendência local não removida. Reenvie com o mesmo identificador.':'Pendência mantida. '+traduzErroAcao(e.message||'Sem confirmação do servidor.'));
+  if(donoPendencias()===p.p_actor_id){state.estoqueDesatualizado=true;toast(confirmado?'Recibo confirmado; pendência local não removida. Reenvie com o mesmo identificador.':'Pendência mantida. '+traduzErroAcao(e.message||'Sem confirmação do servidor.'));}
  }finally{ui.saving=false;paint()}
 }
 async function prepararMovimentoPendente(item,kind,qty,fornecedor,motivo,nota){
@@ -76,6 +76,7 @@ async function agirPendencia(id,cancelar){
  if(ui.saving||redeOffline())return;
  try{
   var p=listarPendencias().find(x=>x.p_operacao_id===id);if(!p)return;
+  if(!cancelar&&!window.confirm('Conferiu produto, quantidade e competência desta pendência? O servidor validará o estoque atual.'))return;
   if(cancelar&&!window.confirm('Cancelar esta pendência? Se já tiver sido registrada, o sistema mostrará a confirmação em vez de cancelar.'))return;
   await confirmarPendencia(p,cancelar);
  }catch(e){toast('Não foi possível acessar a pendência. Procure a direção.')}
@@ -88,6 +89,6 @@ async function atualizarEstoqueManual(){
 }
 function limparDadosSessao(){
  historicoGeracao++;auditoriaGeracao++;
- state.items=[];state.movements=[];state.categorias=[];state.unidades=[];state.profiles=[];state.auditLog=[];state.planilhaMapa=[];state.arquivoResumo=null;state.historicoCompleto=false;state.estoqueAtualizadoEm=null;state.estoqueUsuario=null;
+ state.items=[];state.movements=[];state.categorias=[];state.unidades=[];state.profiles=[];state.auditLog=[];state.planilhaMapa=[];state.arquivoResumo=null;state.historicoCompleto=false;state.estoqueAtualizadoEm=null;state.estoqueUsuario=null;state.estoqueDesatualizado=true;
  ui.tab='estoque';ui.grupoFilter='todos';ui.categoryFilter='todas';ui.search='';ui.stockStatus='todos';ui.showLowOnly=false;ui.modal=null;limparFormMovimento();
 }

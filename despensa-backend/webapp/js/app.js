@@ -5,7 +5,7 @@ async function mount(){
   var root = document.getElementById('root');
   root.addEventListener('click', onClick);
   root.addEventListener('input', onInput);
-  window.addEventListener('offline',function(){if(donoPendencias())paint()});
+  window.addEventListener('offline',function(){state.estoqueDesatualizado=true;if(donoPendencias())paint()});
   window.addEventListener('online',function(){if(donoPendencias())paint()});
   window.addEventListener('storage',function(e){if(donoPendencias()&&e.key&&e.key.startsWith(prefixoPendencias(donoPendencias()))&&!ui.saving)paint()});
 

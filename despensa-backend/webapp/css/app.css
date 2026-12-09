@@ -267,3 +267,15 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-off
   .movement-grid{grid-template-columns:minmax(0,1.1fr) minmax(280px,.9fr)}
 }
 @media print{.app-shell{display:block!important}.workspace .content{padding:0}.kitchen-welcome,.stock-metrics,.pwa-tools{display:none!important}}
+/* Etapa 13: pendências separadas do estoque confirmado. */
+.queue-panel{margin:12px 16px 0;padding:16px;border:2px solid var(--warn);border-radius:12px;background:var(--warn-soft);color:var(--ink);display:flex;flex-direction:column;gap:10px}
+.queue-panel h2{margin:0;font-size:19px;color:var(--warn)}
+.queue-panel p{margin:0;font-size:14px;line-height:1.5}
+.queue-row{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.queue-row>div:first-child{display:flex;flex-direction:column;gap:4px;min-width:0;overflow-wrap:anywhere}
+.queue-row small{color:var(--muted)}
+.queue-actions{display:flex;gap:8px;flex-wrap:wrap}
+.queue-actions button{font-size:14px;min-height:44px}
+.queue-panel button:disabled{cursor:not-allowed;opacity:.5}
+@media(min-width:860px){.queue-panel{margin:16px 24px 0}}
+@media print{.queue-panel{display:none!important}}
