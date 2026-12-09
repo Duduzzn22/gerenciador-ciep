@@ -66,9 +66,9 @@ check('acharCabecalhoMensal: coluna Entrada certa', cab && cab.entrada === 3);
 check('acharCabecalhoMensal: coluna Saída certa', cab && cab.saida === 5);
 
 const resultado = logica.editarPlanilha(bytesOriginais, [
-  { genero_planilha: 'Feijão Carioca', entrada_total: 12, saida_total: 3 }, // maiúscula/acento de propósito diferente
-  { genero_planilha: 'ÓLEO DE SOJA', entrada_total: 6, saida_total: 0 },
-  { genero_planilha: 'PRODUTO QUE NÃO EXISTE NA PLANILHA', entrada_total: 1, saida_total: 0 },
+  { genero_planilha: 'Feijão Carioca', entrada_total: 12, saida_total: 3, mov_ids:['mov-feijao'] }, // maiúscula/acento de propósito diferente
+  { genero_planilha: 'ÓLEO DE SOJA', entrada_total: 6, saida_total: 0, mov_ids:['mov-oleo'] },
+  { genero_planilha: 'PRODUTO QUE NÃO EXISTE NA PLANILHA', entrada_total: 1, saida_total: 0, mov_ids:['mov-sem-linha'] },
 ]);
 check('editarPlanilha: 2 linhas atualizadas', resultado.linhasAtualizadas.length === 2);
 check('editarPlanilha: 1 item sem correspondência, sem travar os outros', resultado.semCorrespondencia.length === 1);
@@ -83,6 +83,15 @@ check('Fórmula de Total do Feijão continua intacta depois de salvar', ws2['E5'
 check('Fórmula de Estoque Final do Óleo continua intacta depois de salvar', ws2['G6'] && ws2['G6'].f === 'E6-F6');
 check('Arroz (sem movimentação nesta sync) fica intocado', ws2['D4'] && ws2['D4'].v === 0);
 
+check('Confirma somente IDs das linhas escritas', resultado.idsAplicados.sort().join(',') === 'mov-feijao,mov-oleo');
+const wbInseguro = XLSX.read(bytesOriginais, {type:'array'});
+wbInseguro.Sheets.MENSAL.D5 = {t:'n',v:5,f:'2+3'};
+const inseguro = logica.editarPlanilha(XLSX.write(wbInseguro,{type:'array',bookType:'xlsx'}),[{genero_planilha:'FEIJÃO CARIOCA',entrada_total:12,saida_total:0,mov_ids:['protegido']}]);
+check('Não sobrescreve fórmula em Entrada', inseguro.idsAplicados.length===0);
+const wbDuplicado = XLSX.read(bytesOriginais,{type:'array'});
+XLSX.utils.sheet_add_aoa(wbDuplicado.Sheets.MENSAL,[['FEIJÃO CARIOCA','kg',0,0,0,0,0]],{origin:-1});
+const duplicado = logica.editarPlanilha(XLSX.write(wbDuplicado,{type:'array',bookType:'xlsx'}),[{genero_planilha:'Feijão Carioca',entrada_total:1,saida_total:0,mov_ids:['duplicado']}]);
+check('Linha ambígua não recebe lançamento', duplicado.idsAplicados.length===0);
 console.log('\n--- RESULTADO teste-logica sync-planilha ---');
 console.log(falhas === 0 ? 'TODOS OS CHECKS PASSARAM' : (falhas + ' CHECK(S) FALHARAM'));
 process.exit(falhas === 0 ? 0 : 1);

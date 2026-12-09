@@ -14,3 +14,11 @@ Limites: linhas com estoque final zero continuam fora da importação, conforme 
 5. Conferir primeira importação, repetição, troca de mês, novas entradas/saídas, produto novo e divergências.
 
 Próxima etapa: sincronização Excel com controle de lote, confirmação por linha, competência mensal e recuperação de falhas. Não está implementada neste commit.
+
+## Etapa 02 — sincronização segura com o Mapa de Merenda
+
+Implementada nesta branch: competência explícita em horário de Brasília; lote de até 500 movimentos obtido do banco pelo servidor; reserva durável global; seleção de movimentos de cozinha mapeados, não estornados e não sincronizados; confirmação somente das linhas efetivamente gravadas. O arquivo é verificado por SHA-256 antes/depois do upload. Linhas ausentes, duplicadas ou células de fórmula/texto não recebem valores. O navegador não confirma mais movimentos. A rota de recuperação verifica o arquivo original do lote, sem reenviá-lo.
+
+**Implantação:** pausar sincronização e fazer backup do banco e das planilhas; aplicar `fix-planilha-merenda.sql` atualizado em homologação, publicar Edge Function `sync-planilha` e as duas cópias da tela na mesma janela de manutenção. O servidor usa SUPABASE_SERVICE_ROLE_KEY (segredo interno, nunca no frontend). Testar permissões e falhas reais antes de liberar. A versão antiga da função/tela não é compatível com a nova RPC.
+
+**Limitações:** não há transação distribuída com o Drive. Não editar o XLSX durante a sincronização; a comparação antes/depois não elimina a janela de corrida com edição humana. Se houver dúvida após upload, o lote fica bloqueado; a recuperação só confirma se o SHA-256 do arquivo for igual ao esperado. Se diferente, não cancelar nem reenviar sem conciliar manualmente os valores e as revisões do Drive e confirmar que nenhuma execução segue ativa. Um lote apenas reservado também exige confirmação de que o worker terminou antes de cancelá-lo via administração técnica. A prévia da tela pode ser limitada pela API; o servidor usa lotes de 500. Estorno de movimento já sincronizado continua exigindo ajuste manual no Excel; não corrige inconsistências históricas. Rodar o teste de lógica XLSX e o teste SQL de lote em ambiente descartável; testar Playwright e integração real na homologação.

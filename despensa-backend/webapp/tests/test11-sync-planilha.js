@@ -126,10 +126,14 @@ const { launchOptions, abrirApp, abrirSyncPlanilha, seedPadrao, uid } = require(
     check('Alerta mostra onde procurou', /08 - Agosto_2026\.xlsx/.test(await page.locator('#conteudo').textContent()));
     check('Alerta garante que nada foi perdido', /nada foi perdido|continuam guardadas/i.test(await page.locator('#conteudo').textContent()));
 
-    // Segunda tentativa (o usuário já criou a pasta este mês): sucesso.
+    // Segunda tentativa: simula a confirmação feita pelo servidor, não pelo navegador.
     await page.evaluate(() => {
-      window.__DESPENSA_TEST_CLIENT__.__setFunctionMock('sync-planilha', function () {
-        return { data: { ok: true, arquivo: { nome: '08 - Agosto_2026.xlsx', aba: 'MENSAL' }, linhasAtualizadas: [{ genero_planilha: 'ARROZ TIPO 1', entrada_somada: 20, saida_somada: 0, entrada_na_celula: 20, saida_na_celula: 0 }], semCorrespondencia: [] }, error: null };
+      window.__DESPENSA_TEST_CLIENT__.__setFunctionMock('sync-planilha', function (body) {
+        if(body.acao!=='sincronizar'||!body.ano||!body.mes||body.itens) throw new Error('Payload deve conter somente competência');
+        const db=window.__DESPENSA_TEST_CLIENT__._db;
+        const mov=db.movements.find(m=>!m.sincronizado_planilha_em&&m.qty===20);
+        mov.sincronizado_planilha_em=new Date().toISOString();
+        return { data: { ok: true, confirmados:1, arquivo: { nome: '08 - Agosto_2026.xlsx', aba: 'MENSAL' }, linhasAtualizadas: [{ genero_planilha: 'ARROZ TIPO 1', entrada_somada: 20, saida_somada: 0, entrada_na_celula: 20, saida_na_celula: 0 }], semCorrespondencia: [] }, error: null };
       });
     });
     await page.locator('#btn-verificar-novamente').click();

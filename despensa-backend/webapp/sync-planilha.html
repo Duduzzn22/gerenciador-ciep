@@ -97,7 +97,12 @@ function traduzErro(msg){
   return msg;
 }
 
+function competencia(iso){
+  var partes = new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit'}).formatToParts(new Date(iso));
+  return partes.find(function(p){return p.type==='year'}).value+'-'+partes.find(function(p){return p.type==='month'}).value;
+}
 var state = {
+  competencia: competencia(new Date()), erro: '',
   carregando: true,
   autenticado: false,
   admin: false,
@@ -121,7 +126,7 @@ async function iniciar(){
   state.nomeAdmin = perfilRes.data.name;
   state.admin = perfilRes.data.role === 'admin';
 
-  if(state.admin){ await recarregarPendencias(); }
+  if(state.admin){ try { await recarregarPendencias(); } catch(e){state.erro=traduzErro(e.message)} }
   state.carregando = false;
   render();
 }
@@ -130,8 +135,11 @@ async function recarregarPendencias(){
   var itemsRes = await sb.from('items').select('*');
   var catsRes = await sb.from('categories').select('*');
   var movsRes = await sb.from('movements').select('*');
+  // A prévia pode ser limitada pela API; o servidor reserva as pendências reais.
+  if(movsRes.error) throw movsRes.error;
   var mapaRes = await sb.from('planilha_merenda_mapa').select('*');
 
+  [itemsRes,catsRes,mapaRes].forEach(function(r){if(r.error)throw r.error});
   var catsById = {}; (catsRes.data||[]).forEach(function(c){ catsById[c.id] = c; });
   var itensCozinha = {}; (itemsRes.data||[]).forEach(function(it){
     var cat = catsById[it.category_id];
@@ -147,6 +155,7 @@ async function recarregarPendencias(){
     }
     if(m.estornado) return;
     if(m.sincronizado_planilha_em) return;
+    if(competencia(m.at)!==state.competencia) return;
     if(!itensCozinha[m.item_id]) return;
     var g = grupos[m.item_id] || { entrada_total:0, saida_total:0, mov_ids:[] };
     if(m.type === 'entrada') g.entrada_total += Number(m.qty)||0;
@@ -171,40 +180,29 @@ async function recarregarPendencias(){
 }
 
 async function sincronizarAgora(){
-  if(!state.pendentesMapeados.length){ toast('Não há movimentações pendentes pra sincronizar.'); return; }
-  state.sincronizando = true; render();
+  if(state.sincronizando)return;
+  await executarSync('sincronizar');
+}
+async function recuperarLote(){
+  if(state.sincronizando)return;
+  await executarSync('recuperar');
+}
+async function executarSync(acao){
+  state.sincronizando=true;state.erro='';render();
   try{
-    var payload = state.pendentesMapeados.map(function(p){ return { genero_planilha:p.genero_planilha, entrada_total:p.entrada_total, saida_total:p.saida_total }; });
-    var res = await sb.functions.invoke('sync-planilha', { body: { itens: payload } });
-    if(res.error) throw new Error(res.error.message || 'Falha ao chamar a sincronização.');
-    var data = res.data;
-    if(data && data.naoEncontrado){
-      state.alertaInfo = { procurou: data.procurou, erro: data.erro };
-      state.etapa = 'alerta';
-      state.sincronizando = false;
-      render();
-      return;
-    }
-    if(!data || data.ok === false) throw new Error((data && data.erro) || 'Não foi possível sincronizar agora.');
-
-    var todosIds = [];
-    state.pendentesMapeados.forEach(function(p){ todosIds = todosIds.concat(p.mov_ids); });
-    var marcarRes = await sb.rpc('marcar_movimentos_sincronizados', { p_ids: todosIds });
-    if(marcarRes.error) throw marcarRes.error;
-
-    state.etapa = 'normal';
-    state.alertaInfo = null;
+    var partes=state.competencia.split('-');
+    var res=await sb.functions.invoke('sync-planilha',{body:{acao:acao,ano:Number(partes[0]),mes:Number(partes[1])}});
+    if(res.error)throw new Error(res.error.message||'Falha ao chamar a sincronização.');
+    var data=res.data;
+    if(data&&data.naoEncontrado){state.alertaInfo={procurou:data.procurou,erro:data.erro};state.etapa='alerta';return;}
+    if(!data||data.ok!==true)throw new Error((data&&data.erro)||'Não foi possível sincronizar.');
+    state.etapa='normal';state.alertaInfo=null;
     await recarregarPendencias();
-    state.sincronizando = false;
-    var avisoSemCorrespondencia = (data.semCorrespondencia && data.semCorrespondencia.length)
-      ? (' Atenção: ' + data.semCorrespondencia.length + ' item(ns) não encontraram a linha na planilha deste mês.') : '';
-    toast('Sincronizado com sucesso!' + avisoSemCorrespondencia);
-    render();
-  }catch(e){
-    state.sincronizando = false;
-    toast(traduzErro(e.message));
-    render();
-  }
+    var avisos=(data.semCorrespondencia||[]);
+    state.erro=avisos.length?'Linhas sem correspondência única ou células inválidas; continuam pendentes: '+avisos.join(', '):'';
+    toast(data.semLote?'Não existe lote em aberto.':(data.confirmados||0)+' movimentação(ões) confirmada(s) pelo servidor. Lotes de até 500.');
+  }catch(e){state.erro=traduzErro(e.message);state.etapa='normal';toast(state.erro);}
+  finally{state.sincronizando=false;render();}
 }
 async function verificarNovamente(){
   await sincronizarAgora();
@@ -250,16 +248,27 @@ function renderNormal(){
   return (
     '<div class="form">' +
       '<div class="section-title">Movimentações pendentes (Cozinha)</div>' +
+      '<label for="competencia">Competência (mês/ano)</label><input id="competencia" type="month" min="2020-01" max="2100-12" value="'+escHtml(state.competencia)+'" '+(state.sincronizando?'disabled':'')+'>' +
+      '<p class="muted-note">Feche a planilha no Excel/Drive e não edite durante a operação. A prévia pode ser parcial; o servidor consulta até 500 movimentos reais por lote.</p>' +
+      (state.erro?'<div class="crit-box">'+escHtml(state.erro)+'</div>':'') +
       (totalPendentes ? itensHtml : '<p class="muted-note">Nenhuma movimentação de Cozinha pendente de sincronizar no momento.</p>') +
       semMapaHtml +
       '<p class="muted-note">Última sincronização: ' + (state.ultimaSyncEm ? fmtDateTime(state.ultimaSyncEm) : 'nunca') + '</p>' +
-      '<button class="btn btn-primary" id="btn-sincronizar" type="button"' + (state.sincronizando || !totalPendentes ? ' disabled' : '') + '>' + (state.sincronizando ? 'Sincronizando…' : 'Sincronizar agora') + '</button>' +
+      '<button class="btn btn-primary" id="btn-sincronizar" type="button"' + (state.sincronizando ? ' disabled' : '') + '>' + (state.sincronizando ? 'Sincronizando…' : 'Sincronizar agora') + '</button>' +
+      '<button class="btn btn-ghost" id="btn-recuperar" type="button" '+(state.sincronizando?'disabled':'')+'>Verificar lote em aberto</button>' +
     '</div>'
   );
 }
 function bindNormal(){
   var btn = document.getElementById('btn-sincronizar');
   if(btn) btn.addEventListener('click', sincronizarAgora);
+  var recuperar=document.getElementById('btn-recuperar');if(recuperar)recuperar.addEventListener('click',recuperarLote);
+  var mes=document.getElementById('competencia');if(mes)mes.addEventListener('change',async function(){
+    if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes.value))return;
+    state.competencia=mes.value;state.erro='';state.carregando=true;render();
+    try{await recarregarPendencias()}catch(e){state.erro=traduzErro(e.message)}
+    state.carregando=false;render();
+  });
 }
 
 function renderAlerta(){

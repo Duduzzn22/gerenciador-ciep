@@ -2,10 +2,9 @@
 // SINCRONIZAÇÃO COM O MAPA DE MERENDA (planilha Excel no Google Drive)
 // ============================================================================
 // O que esta função faz:
-//   Recebe do app uma lista de itens de Cozinha com o total de
-//   entrada/saída pendente de cada um (o app já calculou isso consultando
-//   o próprio banco, respeitando as permissões normais — esta função NÃO
-//   tem acesso ao Supabase/banco de dados). A função então:
+//   Recebe a competência e reserva as movimentações reais no banco.
+//   Usa service_role apenas no servidor, depois de verificar o administrador.
+//   A função então:
 //     1) Descobre o caminho da planilha do MÊS ATUAL dentro da pasta
 //        "Mapa de Merenda" no Google Drive (ano -> mês -> arquivo).
 //     2) Se a planilha desse mês ainda não existir (comum nos primeiros
@@ -148,13 +147,15 @@ function pareceCorreto(nomeReal, nn, nomeMes) {
 }
 async function acharPastaOuArquivoDoMes(token, filhos, esperado, tipo) {
   // 1ª tentativa: nome exatamente igual ao padrão esperado.
-  var exato = filhos.filter(function (f) { return f.name === (tipo === 'pasta' ? esperado.pastaMes : esperado.arquivo); })[0];
-  if (exato) return exato;
+  var exatos = filhos.filter(function (f) { return f.name === (tipo === 'pasta' ? esperado.pastaMes : esperado.arquivo) && (tipo === 'pasta' ? f.mimeType === 'application/vnd.google-apps.folder' : f.mimeType !== 'application/vnd.google-apps.folder'); });
+  if (exatos.length > 1) throw new Error('Mais de um arquivo ou pasta com o mesmo nome; confira o Drive.');
+  if (exatos.length) return exatos[0];
   // 2ª tentativa: qualquer nome que contenha o número do mês + o nome do mês
   // (cobre variação de espaçamento/pontuação de quem cria a pasta à mão).
   var candidatos = filhos.filter(function (f) { return pareceCorreto(f.name, esperado.nn, esperado.nomeMes); });
   if (tipo === 'arquivo') candidatos = candidatos.filter(function (f) { return /\.xlsx$/i.test(f.name); });
   else candidatos = candidatos.filter(function (f) { return f.mimeType === 'application/vnd.google-apps.folder'; });
+  if (candidatos.length > 1) throw new Error('Mais de uma pasta ou planilha corresponde ao mês; confira o Drive.');
   return candidatos[0] || null;
 }
 
@@ -167,10 +168,13 @@ async function localizarPlanilhaDoMes(token, ano, mes) {
   if (!raizCandidatas.length) {
     return { encontrada: false, procurou: procurou, motivo: 'pasta_raiz', mensagem: 'Não encontrei a pasta "' + NOME_PASTA_RAIZ + '" no Google Drive. Confirme se ela foi compartilhada com o e-mail da conta de serviço (veja "COMO CONFIGURAR").' };
   }
+  if (raizCandidatas.length > 1) throw new Error('Mais de uma pasta Mapa de Merenda encontrada.');
   var raiz = raizCandidatas[0];
 
   var filhosAno = await driveListarFilhos(token, raiz.id);
-  var pastaAno = filhosAno.filter(function (f) { return f.mimeType === 'application/vnd.google-apps.folder' && f.name === String(ano); })[0];
+  var anos = filhosAno.filter(function (f) { return f.mimeType === 'application/vnd.google-apps.folder' && f.name === String(ano); });
+  if (anos.length > 1) throw new Error('Mais de uma pasta para o ano encontrado.');
+  var pastaAno = anos[0];
   if (!pastaAno) {
     return { encontrada: false, procurou: procurou, motivo: 'pasta_ano', mensagem: 'Não encontrei a pasta do ano "' + ano + '" dentro de "' + NOME_PASTA_RAIZ + '".' };
   }
@@ -213,7 +217,8 @@ function acharCabecalhoMensal(aoa) {
 }
 function editarPlanilha(bytesOriginais, itens) {
   var wb = XLSX.read(bytesOriginais, { type: 'array', cellStyles: true });
-  var nomeAba = wb.SheetNames.filter(function (n) { return normalizar(n) === 'mensal'; })[0] || wb.SheetNames[0];
+  var nomeAba = wb.SheetNames.filter(function (n) { return normalizar(n) === 'mensal'; })[0];
+  if (!nomeAba) throw new Error('A aba MENSAL não foi encontrada. Nenhum dado foi gravado.');
   var ws = wb.Sheets[nomeAba];
   var aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
   var cab = acharCabecalhoMensal(aoa);
@@ -223,29 +228,35 @@ function editarPlanilha(bytesOriginais, itens) {
 
   var linhasAtualizadas = [];
   var semCorrespondencia = [];
+  var idsAplicados = [];
 
   itens.forEach(function (it) {
-    var alvoLinha = -1;
+    var alvos = [];
     for (var r = cab.linhaCabecalho + 1; r < aoa.length; r++) {
       var textoGenero = (aoa[r] || [])[cab.genero];
-      if (normalizar(textoGenero) === normalizar(it.genero_planilha)) { alvoLinha = r; break; }
+      if (normalizar(textoGenero) === normalizar(it.genero_planilha)) alvos.push(r);
     }
-    if (alvoLinha === -1) {
+    if (alvos.length !== 1) {
       semCorrespondencia.push(it.genero_planilha);
       return;
     }
+    var alvoLinha = alvos[0];
     var enderecoEntrada = XLSX.utils.encode_cell({ r: alvoLinha, c: cab.entrada });
     var enderecoSaida = XLSX.utils.encode_cell({ r: alvoLinha, c: cab.saida });
 
-    var entradaAtual = (ws[enderecoEntrada] && typeof ws[enderecoEntrada].v === 'number') ? ws[enderecoEntrada].v : 0;
-    var saidaAtual = (ws[enderecoSaida] && typeof ws[enderecoSaida].v === 'number') ? ws[enderecoSaida].v : 0;
-    var novaEntrada = entradaAtual + (Number(it.entrada_total) || 0);
-    var novaSaida = saidaAtual + (Number(it.saida_total) || 0);
-
-    if (!ws[enderecoEntrada]) ws[enderecoEntrada] = { t: 'n', v: novaEntrada };
-    else { ws[enderecoEntrada].t = 'n'; ws[enderecoEntrada].v = novaEntrada; delete ws[enderecoEntrada].f; }
-    if (!ws[enderecoSaida]) ws[enderecoSaida] = { t: 'n', v: novaSaida };
-    else { ws[enderecoSaida].t = 'n'; ws[enderecoSaida].v = novaSaida; delete ws[enderecoSaida].f; }
+    var e = Number(it.entrada_total), s = Number(it.saida_total);
+    function celulaSegura(c) { return !c || (!c.f && (c.v == null || c.v === '' || (typeof c.v === 'number' && Number.isFinite(c.v)))); }
+    if (!Number.isFinite(e) || !Number.isFinite(s) || e < 0 || s < 0 || (!e && !s)
+        || !celulaSegura(ws[enderecoEntrada]) || !celulaSegura(ws[enderecoSaida])) {
+      semCorrespondencia.push(it.genero_planilha);
+      return;
+    }
+    var novaEntrada = Number(ws[enderecoEntrada]?.v || 0) + e;
+    var novaSaida = Number(ws[enderecoSaida]?.v || 0) + s;
+    if (!Number.isFinite(novaEntrada) || !Number.isFinite(novaSaida)) throw new Error('Total inválido na planilha');
+    if (e) { ws[enderecoEntrada] = { ...ws[enderecoEntrada], t: 'n', v: novaEntrada }; delete ws[enderecoEntrada].w; }
+    if (s) { ws[enderecoSaida] = { ...ws[enderecoSaida], t: 'n', v: novaSaida }; delete ws[enderecoSaida].w; }
+    idsAplicados.push(...(it.mov_ids || []));
 
     linhasAtualizadas.push({ genero_planilha: it.genero_planilha, entrada_somada: Number(it.entrada_total) || 0, saida_somada: Number(it.saida_total) || 0, entrada_na_celula: novaEntrada, saida_na_celula: novaSaida });
   });
@@ -258,7 +269,7 @@ function editarPlanilha(bytesOriginais, itens) {
   // uma questão de "não é instantâneo pra quem está com o arquivo já
   // aberto"; quem abrir depois já vê o número certo).
   var novosBytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx', cellStyles: true });
-  return { bytes: new Uint8Array(novosBytes), aba: nomeAba, linhasAtualizadas: linhasAtualizadas, semCorrespondencia: semCorrespondencia };
+  return { bytes: new Uint8Array(novosBytes), aba: nomeAba, linhasAtualizadas: linhasAtualizadas, semCorrespondencia: semCorrespondencia, idsAplicados: idsAplicados };
 }
 
 /* ---------------------------------------------------------------------
@@ -321,6 +332,19 @@ function lerEstoqueFinalPlanilha(bytesOriginais) {
 /* ---------------------------------------------------------------------
    HANDLER
 --------------------------------------------------------------------- */
+async function hashBytes(bytes) {
+  var digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+async function rpcObrigatoria(cliente, nome, args) {
+  var resposta = await cliente.rpc(nome, args);
+  if (resposta.error) throw new Error(resposta.error.message);
+  return resposta.data;
+}
+function competenciaBrasilia() {
+  var partes = new Intl.DateTimeFormat('pt-BR', {timeZone:'America/Sao_Paulo', year:'numeric', month:'numeric'}).formatToParts(new Date());
+  return {ano:Number(partes.find(p=>p.type==='year').value),mes:Number(partes.find(p=>p.type==='month').value)};
+}
 Deno.serve(async (req) => {
   var corsHeaders = {
     'Access-Control-Allow-Origin': '*',
@@ -330,7 +354,9 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   var jsonResp = (body, status) => new Response(JSON.stringify(body), { status: status || 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
+  var lote = null, servidor = null, preparado = false;
   try {
+    if (req.method !== 'POST') return jsonResp({erro:'Método inválido'},405);
     var SUPABASE_URL = Deno.env.get('SUPABASE_URL');
     var SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY');
     var GOOGLE_EMAIL = Deno.env.get('GOOGLE_SERVICE_ACCOUNT_EMAIL');
@@ -350,10 +376,9 @@ Deno.serve(async (req) => {
     // ---- Lê o corpo da requisição ----------------------------------------
     var body = await req.json().catch(() => null);
     var acao = (body && body.acao) || 'sincronizar';
-    var itens = (body && Array.isArray(body.itens)) ? body.itens : [];
-    var agora = new Date();
-    var ano = Number((body && body.ano) || agora.getFullYear());
-    var mes = Number((body && body.mes) || (agora.getMonth() + 1));
+    var agora = competenciaBrasilia();
+    var ano = Number((body && body.ano) ?? agora.ano);
+    var mes = Number((body && body.mes) ?? agora.mes);
 
     if (!Number.isInteger(ano) || ano < 2020 || ano > 2100 || !Number.isInteger(mes) || mes < 1 || mes > 12) {
       return jsonResp({ ok: false, erro: 'Ano/mês inválidos.' }, 400);
@@ -386,28 +411,56 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (acao !== 'sincronizar') return jsonResp({ ok: false, erro: 'Ação desconhecida.' }, 400);
-    if (!itens.length) return jsonResp({ ok: true, semItensPendentes: true });
+    var chaveServidor = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!chaveServidor) return jsonResp({ok:false,erro:'Chave de serviço não configurada no servidor.'},500);
+    servidor = createClient(SUPABASE_URL, chaveServidor, {auth:{persistSession:false,autoRefreshToken:false}});
 
-    // ---- Localiza a planilha do mês atual para a sincronização normal ----
-    var achado = await localizarPlanilhaDoMes(token, ano, mes);
-    if (!achado.encontrada) {
-      return jsonResp({ ok: false, naoEncontrado: true, procurou: achado.procurou, erro: achado.mensagem });
+    if (acao === 'recuperar') {
+      var consulta = await servidor.from('sync_merenda_lotes').select('id,estado,arquivo_id,hash_depois')
+        .in('estado',['reservado','preparado']).maybeSingle();
+      if (consulta.error) throw new Error(consulta.error.message);
+      var ativo = consulta.data;
+      if (!ativo) return jsonResp({ok:true,semLote:true});
+      if (ativo.estado !== 'preparado') return jsonResp({ok:false,loteBloqueado:true,erro:'Lote reservado em aberto. Aguarde o término da operação ou solicite conciliação técnica.',lote_id:ativo.id});
+      var hashAtual = await hashBytes(await driveBaixarConteudo(token, ativo.arquivo_id));
+      if (hashAtual !== ativo.hash_depois) return jsonResp({ok:false,loteBloqueado:true,erro:'Não foi possível comprovar a gravação. Não repita a sincronização; solicite conciliação técnica.',lote_id:ativo.id});
+      var recuperados = await rpcObrigatoria(servidor,'finalizar_sync_merenda',{p_lote:ativo.id,p_hash:hashAtual});
+      return jsonResp({ok:true,confirmados:recuperados,lote_id:ativo.id});
     }
+    if (acao !== 'sincronizar') return jsonResp({ok:false,erro:'Ação desconhecida.'},400);
+    var achado = await localizarPlanilhaDoMes(token, ano, mes);
+    if (!achado.encontrada) return jsonResp({ok:false,naoEncontrado:true,procurou:achado.procurou,erro:achado.mensagem});
 
-    // ---- Baixa, edita e reenvia -------------------------------------------
+    lote = await rpcObrigatoria(servidor,'reservar_sync_merenda',{p_ano:ano,p_mes:mes,p_arquivo_id:achado.arquivo.id,p_actor:user.id});
+    if (!lote) return jsonResp({ok:true,semItensPendentes:true,confirmados:0});
+
     var bytesOriginais = await driveBaixarConteudo(token, achado.arquivo.id);
-    var resultado = editarPlanilha(bytesOriginais, itens);
+    var resultado = editarPlanilha(bytesOriginais, lote.itens);
+    if (!resultado.idsAplicados.length) {
+      await rpcObrigatoria(servidor,'cancelar_reserva_sync_merenda',{p_lote:lote.id});
+      return jsonResp({ok:true,confirmados:0,semCorrespondencia:resultado.semCorrespondencia});
+    }
+    var hashAntes = await hashBytes(bytesOriginais);
+    var hashDepois = await hashBytes(resultado.bytes);
+    // Detecta alterações durante o preparo. O Drive não oferece aqui uma
+    // garantia transacional de exclusão de edição humana durante o upload.
+    if (await hashBytes(await driveBaixarConteudo(token,achado.arquivo.id)) !== hashAntes) {
+      throw new Error('A planilha mudou durante o preparo. Feche o arquivo e tente novamente.');
+    }
+    await rpcObrigatoria(servidor,'preparar_sync_merenda',{p_lote:lote.id,p_ids:resultado.idsAplicados,p_hash_antes:hashAntes,p_hash_depois:hashDepois});
+    preparado = true;
     await driveSalvarConteudo(token, achado.arquivo.id, resultado.bytes, achado.arquivo.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-
-    return jsonResp({
-      ok: true,
-      arquivo: { nome: achado.arquivo.name, aba: resultado.aba },
-      linhasAtualizadas: resultado.linhasAtualizadas,
-      semCorrespondencia: resultado.semCorrespondencia,
-    });
+    var hashVerificado = await hashBytes(await driveBaixarConteudo(token, achado.arquivo.id));
+    if (hashVerificado !== hashDepois) throw new Error('O arquivo salvo não corresponde ao lote preparado.');
+    var confirmados = await rpcObrigatoria(servidor,'finalizar_sync_merenda',{p_lote:lote.id,p_hash:hashVerificado});
+    return jsonResp({ok:true,confirmados:confirmados,lote_id:lote.id,arquivo:{nome:achado.arquivo.name,aba:resultado.aba},linhasAtualizadas:resultado.linhasAtualizadas,semCorrespondencia:resultado.semCorrespondencia});
   } catch (e) {
-    return jsonResp({ ok: false, erro: String(e && e.message ? e.message : e) }, 500);
+    if (lote && servidor && !preparado) {
+      // A RPC cancela somente estado reservado; nunca cancela um upload preparado.
+      try { await rpcObrigatoria(servidor,'cancelar_reserva_sync_merenda',{p_lote:lote.id}); } catch (_) {}
+    }
+    console.error('sync-planilha:', e);
+    return jsonResp({ok:false,erro:preparado?'Resultado incerto. Use Verificar lote em aberto; não reenvie a planilha.':String(e && e.message ? e.message : e),lote_id:lote?.id,loteBloqueado:preparado},200);
   }
 });
 
