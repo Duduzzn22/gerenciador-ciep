@@ -104,6 +104,14 @@ async function ler(){
     var d=res.data;
     if(d&&d.naoEncontrado)throw new Error(d.erro||'Não encontrei a planilha do mês anterior.');
     if(!d||d.ok===false)throw new Error((d&&d.erro)||'Não foi possível ler a planilha.');
+    // A conferência deve usar o saldo mais recente, inclusive após um conflito.
+    var rs=await Promise.all([
+      sb.from('items').select('*'),
+      sb.from('categories').select('*'),
+      sb.from('planilha_merenda_mapa').select('*')
+    ]);
+    for(var i=0;i<rs.length;i++){if(rs[i].error)throw rs[i].error}
+    state.items=rs[0].data||[];state.categories=rs[1].data||[];state.mapa=rs[2].data||[];
     mapearLinhas(d.itens||[]);state.dados=d;
   }catch(e){state.erro=e.message||String(e)}
   state.lendo=false;render();

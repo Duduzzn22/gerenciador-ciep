@@ -37,6 +37,26 @@ begin
   exception when others then
     if sqlerrm not like 'só é permitido importar%' then raise; end if;
   end;
+  begin
+    perform public.aplicar_estoque_inicial_planilha(ano,mes,'teste.xlsx',jsonb_build_array((payload->0)||jsonb_build_object('qty_esperada',999)));
+    raise exception 'TESTE FALHOU: saldo desatualizado aceito';
+  exception when others then
+    if sqlerrm not like 'estoque de % mudou desde a conferência%' then raise; end if;
+  end;
+  begin
+    perform public.aplicar_estoque_inicial_planilha(ano,mes,'teste.xlsx',payload||payload);
+    raise exception 'TESTE FALHOU: produto duplicado aceito';
+  exception when others then
+    if sqlerrm not like 'produto repetido na importação:%' then raise; end if;
+  end;
+  select qty into q from public.items where id=item;
+  if q<>105 then raise exception 'rollback de lote falhou'; end if;
+  begin
+    perform public.aplicar_estoque_inicial_planilha(ano,mes,'teste.xlsx',jsonb_build_array((payload->0)||jsonb_build_object('estoque_inicial',1)));
+    raise exception 'TESTE FALHOU: saldo negativo aceito';
+  exception when others then
+    if sqlerrm not like 'saldo recalculado negativo%' then raise; end if;
+  end;
   perform public.aplicar_estoque_inicial_planilha(ano,mes,'teste.xlsx',jsonb_build_array(jsonb_build_object('nome_produto','Produto novo teste saldo','estoque_inicial',7,'unidade_planilha','kg')));
   select qty into q from public.items where name='Produto novo teste saldo';
   if q is distinct from 7 then raise exception 'cadastro automático falhou'; end if;
