@@ -50,6 +50,7 @@ texto antes ou depois), no seguinte formato exato:
 
 {
   "nota": {
+    "chave": string ou null (chave de acesso de 44 dígitos, exatamente como impressa),
     "numero": string ou null,
     "fornecedor_nome": string ou null,
     "fornecedor_cnpj": string ou null (só os dígitos, sem pontuação),
@@ -70,6 +71,8 @@ texto antes ou depois), no seguinte formato exato:
   ],
   "avisos": [string]
 }
+
+A chave de acesso é obrigatória para lançamento. Nunca adivinhe seus dígitos; se ilegível, retorne null e avise. Não use código de barras do produto como chave. O administrador conferirá a chave e todos os campos.
 
 Regras importantes para preencher cada item:
 

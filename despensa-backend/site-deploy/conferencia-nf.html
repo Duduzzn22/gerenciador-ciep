@@ -274,69 +274,43 @@ function construirItensEditaveis(itensIA, mapaFornecedor){
 }
 
 /* ---------------------------------------------------------------------
-   CONFIRMAR — grava tudo no banco, um item de cada vez.
+   CONFIRMAR — uma única transação no banco para a nota inteira.
 --------------------------------------------------------------------- */
 async function confirmarLancamento(){
-  state.salvando = true; render();
-  var cnpjLimpo = cnpjDigits(state.nota.fornecedor_cnpj);
-  var fornecedorNome = (state.nota.fornecedor_nome || '').trim();
-  var notaTexto = 'Importação de NF' + (state.nota.numero ? (' nº ' + state.nota.numero) : '');
-  var sucesso = [], falhas = [];
-
-  for(var i=0;i<state.itensEditaveis.length;i++){
-    var it = state.itensEditaveis[i];
-    if(!it.incluir) continue;
-    try{
-      var itemId = it.item_id;
-      var unidadeUsar = it.item_unit;
-
-      if(it.status === 'novo' && !itemId){
-        if(!it.nome.trim()) throw new Error('Informe o nome do item.');
-        if(!it.category_id) throw new Error('Escolha uma categoria.');
-        var criarRes = await sb.from('items').insert({
-          name: it.nome.trim(), category_id: it.category_id, unit: it.unidade_app,
-          qty: 0, min: Number(it.minimo) || 0, criado_por: state.nomeAdmin
-        }).select().single();
-        if(criarRes.error) throw criarRes.error;
-        itemId = criarRes.data.id;
-        unidadeUsar = it.unidade_app;
-        var catNome = (state.categorias.filter(function(c){ return c.id === it.category_id; })[0] || {}).nome || '';
-        await sb.from('audit_log').insert({ tipo:'produto', descricao: state.nomeAdmin + ' cadastrou o produto "' + it.nome.trim() + '" em ' + catNome + ' (importação de NF).', actor_id: (await sb.auth.getSession()).data.session.user.id });
-      }
-
-      if(Number(it.quantidade_total) > 0){
-        var movRes = await sb.rpc('registrar_movimento', {
-          p_item_id: itemId, p_tipo: 'entrada', p_qty: Number(it.quantidade_total), p_unidade: unidadeUsar,
-          p_fornecedor: fornecedorNome || 'Não informado', p_motivo: '', p_nota: notaTexto
-        });
-        if(movRes.error) throw movRes.error;
-      }
-
-      if(cnpjLimpo && it.cod_prod){
-        await sb.from('fornecedor_produtos').upsert({
-          fornecedor_cnpj: cnpjLimpo, fornecedor_nome: fornecedorNome || null, cod_prod_nf: it.cod_prod,
-          descricao_nf: it.descricao_nf, item_id: itemId, item_nome: it.nome.trim() || it.item_nome,
-          unidade_nf: it.unidade_nf, unidades_por_embalagem: (Number(it.quantidade_nf) > 0 ? round2(Number(it.quantidade_total) / Number(it.quantidade_nf)) : 1),
-          atualizado_por: state.nomeAdmin, atualizado_em: new Date().toISOString()
-        }, { onConflict: 'fornecedor_cnpj,cod_prod_nf' });
-      }
-
-      sucesso.push(it.nome || it.descricao_nf);
-    }catch(e){
-      falhas.push({ nome: it.nome || it.descricao_nf, motivo: traduzErro(e.message) });
-    }
+  if(state.salvando)return;
+  var nota=state.nota||{};
+  var chave=String(nota.chave||'').replace(/[ .-]/g,'');
+  if(!/^\d{44}$/.test(chave)){toast('Confira a chave de acesso de 44 dígitos na nota.');return;}
+  if(cnpjDigits(nota.fornecedor_cnpj)!==chave.slice(6,20)){toast('Confira o CNPJ: deve corresponder à chave.');return;}
+  if(!state.itensEditaveis.length||state.itensEditaveis.some(function(it){return !it.incluir})){
+    toast('A nota deve ser lançada integralmente. Revise todos os itens.');return;
   }
-
-  state.salvando = false;
-  state.resultadoFinal = { sucesso: sucesso, falhas: falhas };
-  state.etapa = 'resultado';
-  render();
+  var payload=state.itensEditaveis.map(function(it){
+    return {item_id:it.item_id||null,nome:it.nome,category_id:it.category_id,unidade:it.item_id?it.item_unit:it.unidade_app,
+      minimo:Number(it.minimo),quantidade_total:Number(it.quantidade_total),quantidade_nf:Number(it.quantidade_nf),
+      cod_prod:it.cod_prod,descricao_nf:it.descricao_nf,unidade_nf:it.unidade_nf};
+  });
+  if(payload.some(function(it){return !Number.isFinite(it.quantidade_total)||it.quantidade_total<=0||!Number.isFinite(it.quantidade_nf)||it.quantidade_nf<=0})){
+    toast('Confira as quantidades: todas devem ser maiores que zero.');return;
+  }
+  if(!confirm('Você conferiu a chave, fornecedor, número e todos os itens com a nota original? O lançamento será único e integral.'))return;
+  state.salvando=true;state.erroLancamento='';render();
+  try{
+    var r=await sb.rpc('importar_nota_fiscal',{p_nota:{chave:chave,numero:String(nota.numero||'').trim(),fornecedor_cnpj:cnpjDigits(nota.fornecedor_cnpj),fornecedor_nome:nota.fornecedor_nome,data_emissao:nota.data_emissao||null},p_itens:payload});
+    if(r.error)throw r.error;
+    if(!r.data||typeof r.data.duplicada!=='boolean')throw new Error('Resposta não confirmada. Repita a consulta com a mesma chave, sem alterar os dados fiscais.');
+    state.resultadoFinal={sucesso:(r.data.itens||[]).map(function(it){return it.nome}),falhas:[],duplicada:r.data.duplicada,chave:r.data.chave,nota_id:r.data.nota_id};
+    state.etapa='resultado';
+  }catch(e){
+    state.erroLancamento=traduzErro(e.message)+' Se a conexão falhou, tente novamente com a mesma chave. Não altere a chave para repetir.';
+  }finally{state.salvando=false;render();}
 }
 
 function reiniciar(){
   state.etapa = 'upload';
   state.arquivoBase64 = null; state.arquivoMediaType = null; state.arquivoPreviewUrl = null;
-  state.nota = null; state.avisos = []; state.itensEditaveis = []; state.resultadoFinal = null;
+  if(state.salvando)return;
+  state.nota = null; state.avisos = []; state.itensEditaveis = []; state.resultadoFinal = null;state.erroLancamento='';
   render();
 }
 
@@ -398,7 +372,7 @@ function bindUpload(){
 function renderConferencia(){
   var nota = state.nota || {};
   var avisosHtml = state.avisos.length ? '<div class="warn-box">' + state.avisos.map(escHtml).join('<br>') + '</div>' : '';
-  var cnpjAviso = !cnpjDigits(nota.fornecedor_cnpj) ? '<div class="warn-box">CNPJ do fornecedor não identificado — os itens serão lançados normalmente, mas o sistema não vai "lembrar" desse fornecedor na próxima nota (confira/preencha o CNPJ abaixo, se souber).</div>' : '';
+  var cnpjAviso = '<div class="warn-box">Confira a chave de 44 dígitos, CNPJ, número e todos os itens na nota original. Notas sem chave válida não podem ser importadas por este fluxo.</div>' + (state.erroLancamento?'<div class="crit-box">'+escHtml(state.erroLancamento)+'</div>':'');
 
   var itensHtml = state.itensEditaveis.map(renderItemRow).join('');
   var totalIncluidos = state.itensEditaveis.filter(function(it){ return it.incluir; }).length;
@@ -414,6 +388,7 @@ function renderConferencia(){
         '<div class="field"><label>Número da nota</label><input type="text" id="campo-numero" value="' + escHtml(nota.numero||'') + '"></div>' +
         '<div class="field"><label>Data de emissão</label><input type="text" id="campo-data" value="' + escHtml(nota.data_emissao||'') + '"></div>' +
       '</div>' +
+      '<div class="field"><label>Chave de acesso (44 dígitos)</label><input type="text" inputmode="numeric" id="campo-chave" value="'+escHtml(nota.chave||'')+'" '+(state.salvando?'disabled':'')+'></div>' +
       cnpjAviso + avisosHtml +
     '</div>' +
     '<div class="section-title">3. Itens (' + state.itensEditaveis.length + ')</div>' +
@@ -462,12 +437,14 @@ function renderItemRow(it){
         '<span class="badge ' + (it.status==='existente'?'badge-existente':'badge-novo') + '">' + (it.status==='existente'?'Já cadastrado':'Novo') + '</span>' +
       '</div>' +
       corpo +
-      '<label class="muted-note" style="display:flex;align-items:center;gap:6px"><input type="checkbox" data-campo="incluir" data-idx="' + it._idx + '"' + (it.incluir?' checked':'') + '> Incluir este item no lançamento</label>' +
+      '<div class="muted-note">Item incluído na importação integral da nota.</div>' +
     '</div>'
   );
 }
 
 function bindConferencia(){
+  if(state.salvando){document.querySelectorAll('#conteudo input,#conteudo select,#conteudo button').forEach(function(el){el.disabled=true});return;}
+  var chave=document.getElementById('campo-chave');if(chave)chave.addEventListener('input',function(){state.nota.chave=this.value});
   var f = document.getElementById('campo-fornecedor-nome'); if(f) f.addEventListener('input', function(){ state.nota.fornecedor_nome = this.value; });
   var c = document.getElementById('campo-fornecedor-cnpj'); if(c) c.addEventListener('input', function(){ state.nota.fornecedor_cnpj = this.value; });
   var n = document.getElementById('campo-numero'); if(n) n.addEventListener('input', function(){ state.nota.numero = this.value; });
@@ -505,11 +482,12 @@ function bindConferencia(){
 
 function renderResultado(){
   var r = state.resultadoFinal || { sucesso:[], falhas:[] };
-  var okHtml = r.sucesso.length ? ('<div class="info-box">Lançado(s) com sucesso: ' + r.sucesso.map(escHtml).join(', ') + '</div>') : '';
+  var okHtml = r.duplicada?'<div class="warn-box">Nota já importada. Nenhuma quantidade foi acrescentada novamente.</div>':(r.sucesso.length ? ('<div class="info-box">Lançado(s) com sucesso: ' + r.sucesso.map(escHtml).join(', ') + '</div>') : '');
   var falhasHtml = r.falhas.length ? ('<div class="crit-box">Não foi possível lançar: ' + r.falhas.map(function(f){ return escHtml(f.nome) + ' (' + escHtml(f.motivo) + ')'; }).join('; ') + '</div>') : '';
   return (
     '<div class="form">' +
-      '<div class="section-title">Importação concluída</div>' +
+      '<div class="section-title">'+(r.duplicada?'Nota já importada':'Importação concluída')+'</div>' +
+      '<div class="muted-note">Chave: '+escHtml(r.chave||'')+'</div>' +
       okHtml + falhasHtml +
       '<a class="btn btn-primary" style="text-align:center;text-decoration:none;display:block" href="index.html">Ver estoque atualizado</a>' +
       '<button class="btn btn-ghost" type="button" id="btn-nova-importacao">Importar outra nota</button>' +
