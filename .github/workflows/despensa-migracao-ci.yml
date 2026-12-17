@@ -125,6 +125,11 @@ jobs:
             end if;
           end $$;
           SQL
+          # O teste de aprovação exige exatamente um administrador. Remover apenas
+          # o administrador sintético deste banco descartável após conferir a preservação.
+          sql <<'SQL'
+          delete from auth.users where id='10000000-0000-4000-8000-000000000001';
+          SQL
           # Execute também os testes comportamentais sobre o banco migrado.
           for testfile in test-saldo-movimentos.sql test-aprovacao-usuarios.sql test-contingencia-offline.sql; do
             echo "::group::$testfile"
