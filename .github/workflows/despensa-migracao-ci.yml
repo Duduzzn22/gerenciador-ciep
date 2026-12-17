@@ -1,0 +1,134 @@
+name: Homologação - migração Despensa V1
+on:
+  push:
+    branches: ['jarvis/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: despensa-migracao-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migration:
+    name: Migração incremental PostgreSQL 17
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only-disposable
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Simular atualização da versão publicada com dados fictícios
+        env:
+          POSTGRES_CI_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          cd despensa-backend
+          [[ "$POSTGRES_CI_CONTAINER" =~ ^[a-f0-9]{12,64}$ ]]
+          test "$(docker inspect --format '{{.Config.Image}}' "$POSTGRES_CI_CONTAINER")" = "postgres:17"
+          docker exec "$POSTGRES_CI_CONTAINER" createdb -U postgres despensa_migration_ci
+          sql() { docker exec -i "$POSTGRES_CI_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d despensa_migration_ci; }
+          sql < stub-auth.sql
+          # Reproduz as concessões diretas padrão observadas no Supabase.
+          sql <<'SQL'
+          alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+          alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+          SQL
+          # SHA imutável da versão que estava publicada no Netlify antes da V1.
+          legacy=8f13e64c891c2455f3db061f9604c9600ba1ec62
+          git show "$legacy:despensa-backend/schema.sql" | sql
+          git show "$legacy:despensa-backend/fix-unidades-tabela.sql" | sql
+          sql <<'SQL'
+          insert into auth.users(id,email,raw_user_meta_data) values
+            ('10000000-0000-4000-8000-000000000001','legacy-admin@example.invalid','{"name":"Admin legado"}'),
+            ('10000000-0000-4000-8000-000000000002','legacy-cozinha@example.invalid','{"name":"Cozinha legado","area":"cozinha"}');
+          insert into public.categories(id,nome,area) values
+            ('10000000-0000-4000-8000-000000000003','Categoria homologação','cozinha');
+          insert into public.items(id,name,category_id,unit,qty,min) values
+            ('10000000-0000-4000-8000-000000000004','Produto homologação','10000000-0000-4000-8000-000000000003','kg',15,2);
+          insert into public.movements(id,item_id,type,qty,unidade,who_id,who_name,fornecedor,sincronizado_planilha_em) values
+            ('10000000-0000-4000-8000-000000000005','10000000-0000-4000-8000-000000000004','entrada',5,'kg','10000000-0000-4000-8000-000000000002','Cozinha legado','Fornecedor fictício',now());
+          insert into public.planilha_merenda_mapa(item_id,genero_planilha,unidade_planilha)
+            values('10000000-0000-4000-8000-000000000004','PRODUTO HOMOLOGAÇÃO','kg');
+          insert into public.fornecedor_produtos(fornecedor_cnpj,cod_prod_nf,item_id,unidades_por_embalagem)
+            values('00000000000000','TESTE','10000000-0000-4000-8000-000000000004',2);
+          insert into public.estoque_inicial_planilha(item_id,ano,mes,quantidade)
+            values('10000000-0000-4000-8000-000000000004',2026,8,10);
+          insert into public.audit_log(tipo,descricao,actor_id)
+            values('ajuste','Auditoria fictícia anterior à V1','10000000-0000-4000-8000-000000000001');
+          insert into public.units(nome) values('unidade fictícia');
+          update public.settings set school_name='Escola fictícia de homologação';
+          create schema ci_snapshot;
+          create table ci_snapshot.pre_migration(table_name text primary key, data jsonb not null);
+          do $$
+          declare t text; payload jsonb;
+          begin
+            foreach t in array array['profiles','categories','items','movements','audit_log','settings','planilha_merenda_mapa','fornecedor_produtos','units','estoque_inicial_planilha'] loop
+              execute format('select coalesce(jsonb_agg(to_jsonb(t) order by t.id),''[]''::jsonb) from public.%I t',t) into payload;
+              insert into ci_snapshot.pre_migration values(t,payload);
+            end loop;
+          end $$;
+          SQL
+          # Não reexecutar schema.sql da V1 em produção. Testar a sequência incremental real.
+          for migration in fix-estoque-inicial-planilha.sql fix-planilha-merenda.sql fix-saldo-movimentos.sql fix-aprovacao-usuarios.sql fix-protecao-admin.sql fix-unidades-tabela.sql fix-importacao-nf.sql fix-arquivamento-seguro.sql fix-auditoria-servidor.sql fix-contingencia-offline.sql; do
+            echo "::group::$migration"
+            sql < "$migration"
+            echo "::endgroup::"
+          done
+          sql <<'SQL'
+          do $$
+          declare snap record; payload jsonb; added text[];
+          begin
+            for snap in select * from ci_snapshot.pre_migration loop
+              added := case snap.table_name
+                when 'profiles' then array['approved']
+                when 'movements' then array['arquivado_em','arquivado_por','item_nome_historico','item_area_historico']
+                when 'audit_log' then array['origem','tabela','operacao','registro_id','antes','depois','actor_uuid','actor_nome','actor_contexto']
+                else array[]::text[] end;
+              execute format('select coalesce(jsonb_agg(to_jsonb(t)-$1 order by t.id),''[]''::jsonb) from public.%I t',snap.table_name)
+                into payload using added;
+              if payload is distinct from snap.data then
+                raise exception 'Dados legados divergentes em %',snap.table_name;
+              end if;
+            end loop;
+            if (select count(*) from public.profiles where approved)<>2
+              or (select count(*) from public.profiles where approved and role='admin')<>1 then
+              raise exception 'Perfis legados não preservados';
+            end if;
+            if not exists(select 1 from public.movements where item_nome_historico='Produto homologação' and item_area_historico='cozinha') then
+              raise exception 'Histórico legado não preenchido';
+            end if;
+            if has_function_privilege('anon','public.aplicar_estoque_inicial_planilha(int,int,text,jsonb)','EXECUTE')
+              or has_function_privilege('anon','public.confirmar_movimento_pendente(uuid,uuid,text,uuid,text,numeric,text,text,text,text,boolean)','EXECUTE')
+              or has_function_privilege('authenticated','public.reservar_sync_merenda(int,int,text,uuid)','EXECUTE')
+              or not has_function_privilege('service_role','public.reservar_sync_merenda(int,int,text,uuid)','EXECUTE') then
+              raise exception 'Concessões de execução divergentes';
+            end if;
+            if exists(select 1 from pg_class c join pg_namespace n on c.relnamespace=n.oid
+              where n.nspname in ('public','despensa_privado') and c.relkind='r' and not c.relrowsecurity) then
+              raise exception 'Tabela sem RLS';
+            end if;
+          end $$;
+          SQL
+          # Execute também os testes comportamentais sobre o banco migrado.
+          for testfile in test-saldo-movimentos.sql test-aprovacao-usuarios.sql test-contingencia-offline.sql; do
+            echo "::group::$testfile"
+            sql < "$testfile"
+            echo "::endgroup::"
+          done
+          echo "Migração incremental e preservação dos dados fictícios verificadas."
