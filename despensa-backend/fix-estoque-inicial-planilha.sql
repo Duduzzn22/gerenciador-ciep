@@ -294,3 +294,10 @@ $$;
 
 revoke execute on function public.aplicar_estoque_inicial_planilha(int,int,text,jsonb) from public;
 grant execute on function public.aplicar_estoque_inicial_planilha(int,int,text,jsonb) to authenticated;
+-- Supabase pode conceder EXECUTE diretamente ao papel anon por padrão.
+-- Revogar PUBLIC não remove uma concessão direta.
+do $ begin
+  if exists(select 1 from pg_roles where rolname='anon') then
+    execute 'revoke execute on function public.aplicar_estoque_inicial_planilha(int,int,text,jsonb) from anon';
+  end if;
+end $;
